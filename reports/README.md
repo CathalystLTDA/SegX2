@@ -17,6 +17,7 @@ top and points to the report that changed it.
 | P4.5, P5 | [P5-segregation-metrics-route-sets.md](P5-segregation-metrics-route-sets.md) | The five segregation measures; alternative routes per OD pair |
 | P7.3 | [P7.3-path-fragmentation.md](P7.3-path-fragmentation.md) | Fractal dimension of trajectories (box counting) and its methodological issues |
 | P7.5 | [P7.5-od-destination-spread.md](P7.5-od-destination-spread.md) | Destinations per class in the OD table; rarefaction; Philadelphia results |
+| P7.6 | [P7.6-axis-collapse.md](P7.6-axis-collapse.md) | Pedestrian network measured on the street axis: sidewalks merged onto the roadway centreline |
 | P8 | [P8-output-writers.md](P8-output-writers.md) | `segments.gpkg` + `metrics.xlsx`, provenance stamps, audits |
 
 Reference:

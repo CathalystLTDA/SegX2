@@ -382,8 +382,18 @@ class StreetSpaceConfig(BaseModel):
 
     enabled: bool = Field(
         default=True,
-        description="Resolve canonical corridors across modes. Only has an effect when the run holds "
-        "more than one mode graph; a single-mode run pools with itself either way.",
+        description="Resolve canonical corridors across modes. Needs a roadway anchor: with "
+        "``collapse_to_axis`` off it only has an effect when the run holds more than one mode graph.",
+    )
+    collapse_to_axis: bool = Field(
+        default=True,
+        description="Measure the pedestrian network on the **street axis**: every edge matched to a "
+        "corridor deposits its mass on the corridor's anchor (the roadway centreline) instead of on "
+        "its own sidewalk geometry, so both sidewalks of a block — and a pedestrian who walks it in "
+        "three pieces or crosses mid-block — count once, on one segment. Every per-segment metric "
+        "then reads the axis. Unmatched edges (crossings, park paths, interior service alleys, "
+        "tunnels) stay segments of their own. A walk-only run loads the drive graph as an anchor "
+        "only — it is never routed.",
     )
     tolerance_m: float = Field(
         default=20.0,

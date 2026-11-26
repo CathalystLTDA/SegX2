@@ -58,4 +58,21 @@ class GraphRegistry:
         return mode in self._graphs
 
 
-__all__ = ["KNOWN_MODES", "GraphRegistry"]
+def with_anchor_graphs(graphs: GraphRegistry, anchors: GraphRegistry | None) -> GraphRegistry:
+    """*graphs* plus every graph of *anchors* whose mode it lacks.
+
+    Anchor-only graphs (the roadway a walk-only run collapses its sidewalks onto)
+    hold geometry, not routes; this is the registry segment lines are looked up in.
+    Returns *graphs* itself when there is nothing to add.
+    """
+    if anchors is None or all(mode in graphs for mode in anchors.modes()):
+        return graphs
+    merged = GraphRegistry()
+    for registry in (graphs, anchors):
+        for mode in registry.modes():
+            if mode not in merged:
+                merged.register(mode, registry.get(mode))
+    return merged
+
+
+__all__ = ["KNOWN_MODES", "GraphRegistry", "with_anchor_graphs"]

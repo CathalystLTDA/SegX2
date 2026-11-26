@@ -27,6 +27,13 @@ Design choices:
   :meth:`Trajectory.leg_partitions` says which is which. This is not a new
   dimension — it is the ``mode`` dimension resolved where it actually varies. The
   conservation ledger is unaffected: it is still booked **once per trajectory**.
+* **Optionally, the pedestrian network is measured on the street axis**
+  (``network.street_space.collapse_to_axis``). Each edge matched to a corridor
+  deposits on the corridor's anchor — the roadway centreline — instead of on its
+  own sidewalk, and a trajectory deposits **once per axis segment**: both
+  sidewalks of a block, and a block walked in three sidewalk pieces, are one
+  segment carrying that pedestrian once. Downstream nothing changes — every
+  metric simply sees the axis as the segment.
 * **Unresolved demographics are flagged, never zeroed**: a
   trajectory whose origin has a ``NaN`` vector deposits nothing and is counted in
   ``n_unresolved`` — it is *not* folded into the conservation ledger as zero.
@@ -90,6 +97,7 @@ class EdgeAccumulator:
         settings: Settings,
         edge_layers: dict[EdgeId, str] | None = None,
         edge_corridors: dict[EdgeId, CorridorInfo] | None = None,
+        axis_map: dict[EdgeId, EdgeId] | None = None,
     ):
         # P7: ``edge -> segx_layer`` for the non-street minority (rail rides). The
         # layer is a property of the **edge**, not of the trajectory, so it must not
@@ -108,6 +116,11 @@ class EdgeAccumulator:
         # roadway with a pedestrian on the separately-mapped sidewalk beside it.
         self._corridors: dict[EdgeId, CorridorInfo] = (
             {canonical_edge(edge): info for edge, info in edge_corridors.items()} if edge_corridors else {}
+        )
+        # ``edge -> street-axis edge`` (collapse_to_axis). Empty = deposit on the
+        # edges as routed, exactly as before. Both sides canonicalised.
+        self._axis: dict[EdgeId, EdgeId] = (
+            {canonical_edge(edge): canonical_edge(axis) for edge, axis in axis_map.items()} if axis_map else {}
         )
         # attribute -> ordered class labels, fixed from the schema
         self._attrs: list[tuple[str, list[str]]] = [
@@ -154,6 +167,8 @@ class EdgeAccumulator:
         # demographic mass* — an unresolved-demographic trajectory is still traffic.
         if path:
             canonical = [edge if edge[0] <= edge[1] else (edge[1], edge[0], edge[2]) for edge in path]
+            if self._axis:
+                canonical, partitions = self._onto_axis(canonical, partitions)
             if partitions is None:
                 paths = self._paths.setdefault(partition, {})
                 for ce in canonical:
@@ -198,6 +213,35 @@ class EdgeAccumulator:
                     bucket[i] += values[i]
             edge_mass_total += mass
         self._edge_mass_total = edge_mass_total
+
+    def _onto_axis(
+        self, canonical: list[EdgeId], partitions: list[Partition] | None
+    ) -> tuple[list[EdgeId], list[Partition] | None]:
+        """Replace each edge by its street axis and keep each ``(axis, partition)`` once.
+
+        Once per *trajectory*: the pedestrian who walks a block along three
+        sidewalk edges, or switches sides mid-block, is one person on that street
+        segment. Order of first occurrence is kept so ``partitions`` stays aligned.
+        """
+        axis = self._axis
+        seen: set = set()
+        edges: list[EdgeId] = []
+        parts: list[Partition] | None = None if partitions is None else []
+        for index, edge in enumerate(canonical):
+            target = axis.get(edge, edge)
+            token = target if partitions is None else (target, partitions[index])
+            if token in seen:
+                continue
+            seen.add(token)
+            edges.append(target)
+            if parts is not None:
+                parts.append(partitions[index])
+        return edges, parts
+
+    @property
+    def n_axis_edges(self) -> int:
+        """How many edges this run maps onto someone else's street axis (0 = off)."""
+        return len(self._axis)
 
     def ledger(self) -> WeightLedger:
         """Trajectory-level conservation ledger over resolved trajectories."""

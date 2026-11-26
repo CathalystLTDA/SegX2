@@ -857,7 +857,9 @@ def render_figures(
     root = Path(output_dir)
     result = RenderedFigures(root=root, files={f: [] for f in FOLDERS})
     canvas = _Canvas(state, settings, cache_dir)
-    geo = _Geometry(state.graphs)
+    from segx.network.registry import with_anchor_graphs
+
+    geo = _Geometry(with_anchor_graphs(state.graphs, getattr(state, "anchor_graphs", None)))
     metrics = aggregation.metrics
     attrs = [a for a in settings.demographics.attributes if a.name in set(aggregation.edge_table.get("attribute", []))]
     tasks: list[tuple[str, str, Callable[[Path], Any]]] = []  # (folder, relative file, draw(path))

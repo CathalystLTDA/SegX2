@@ -94,6 +94,9 @@ class CorridorInfo:
     corridor_id: str
     length_m: float
     matched: bool
+    #: the roadway edge that *is* this corridor — the street axis the edge
+    #: collapses onto under ``collapse_to_axis``; ``None`` for an own corridor
+    anchor: EdgeId | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +111,18 @@ class StreetSpace:
 
     def get(self, edge: EdgeId) -> CorridorInfo | None:
         return self.corridors.get(canonical_edge(edge))
+
+    def axis_map(self) -> dict[EdgeId, EdgeId]:
+        """``edge -> street-axis edge`` for every edge matched to someone else's anchor.
+
+        Anchors themselves and own-corridor edges are absent: they already are
+        their own axis.
+        """
+        return {
+            edge: info.anchor
+            for edge, info in self.corridors.items()
+            if info.matched and info.anchor is not None and info.anchor != edge
+        }
 
 
 # --------------------------------------------------------------------------- #
@@ -303,6 +318,7 @@ def resolve_street_space(
         "anchor_priority": list(cfg.anchor_priority),
         "exclude_highway": list(cfg.exclude_highway),
         "exclude_tunnel": cfg.exclude_tunnel,
+        "collapse_to_axis": cfg.collapse_to_axis,
     }
 
     edges = _collect_edges(graphs, working_crs)
@@ -333,7 +349,7 @@ def resolve_street_space(
     anchors = edges.loc[is_anchor]
     corridors: dict[EdgeId, CorridorInfo] = {}
     for row in anchors.itertuples():
-        corridors[row.edge] = CorridorInfo(_anchor_corridor_id(row.edge), lengths[row.edge], True)
+        corridors[row.edge] = CorridorInfo(_anchor_corridor_id(row.edge), lengths[row.edge], True, row.edge)
 
     matchable = edges.loc[~is_anchor & ~edges["excluded"]]
     n_matched = 0
@@ -342,7 +358,7 @@ def resolve_street_space(
             info = corridors.get(anchor_edge)
             if info is None:  # pragma: no cover — anchors are all registered above
                 continue
-            corridors[edge] = CorridorInfo(info.corridor_id, lengths[edge], True)
+            corridors[edge] = CorridorInfo(info.corridor_id, lengths[edge], True, info.anchor)
             n_matched += 1
 
     # Everything still unassigned — excluded, out of tolerance, or bearing-rejected.

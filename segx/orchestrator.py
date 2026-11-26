@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -27,6 +28,7 @@ import geopandas as gpd
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator
 from segx.aggregation.path_accumulator import PathAccumulator
+from segx.errors import SegXError
 from segx.io.boundary import LoadedBoundary, load_boundary
 from segx.io.demographics import LoadedDemographics, class_columns_for, load_demographics
 from segx.io.od_pairs import LoadedODPairs, load_od_pairs
@@ -34,7 +36,7 @@ from segx.io.pois import LoadedPOIs, load_pois
 from segx.io.writers import WrittenOutputs, write_outputs
 from segx.metrics.registry import available_metrics, get_metric
 from segx.network.builder import load_or_fetch_graph
-from segx.network.registry import GraphRegistry
+from segx.network.registry import GraphRegistry, with_anchor_graphs
 from segx.network.snapping import snap_points
 from segx.network.transit import street_nodes
 from segx.population.attributes import attach_attributes
@@ -124,6 +126,31 @@ class IngestResult:
     graphs: GraphRegistry
     pois: LoadedPOIs
     od_pairs: LoadedODPairs | None
+    #: graphs loaded only to anchor the street axis (``collapse_to_axis`` in a run
+    #: without ``drive``) — never routed, never a ``network_modes`` entry
+    anchor_graphs: GraphRegistry | None = None
+
+    @property
+    def geometry_graphs(self) -> GraphRegistry:
+        """The routed graphs plus any anchor-only graph — where segment geometry lives.
+
+        A pedestrian segment collapsed onto the street axis is keyed by a ``drive``
+        edge, so its line must be looked up there even when ``drive`` was not routed.
+        """
+        return with_anchor_graphs(self.graphs, self.anchor_graphs)
+
+
+def _geometry_graphs(state) -> GraphRegistry:
+    """:attr:`IngestResult.geometry_graphs`, tolerating a bare stand-in state."""
+    return with_anchor_graphs(state.graphs, getattr(state, "anchor_graphs", None))
+
+
+def _needs_axis_anchor(settings: Settings) -> bool:
+    """``collapse_to_axis`` asked for, a street mode routed, and no roadway graph to anchor it."""
+    cfg = settings.network.street_space
+    modes = settings.network.modes
+    street_mode = any(m in modes for m in ("walk", "transit"))
+    return cfg.enabled and cfg.collapse_to_axis and "drive" not in modes and street_mode
 
 
 def ingest(
@@ -164,6 +191,23 @@ def ingest(
     graphs = GraphRegistry()
     for mode in settings.network.modes:
         graphs.register(mode, load_or_fetch_graph(boundary, mode, settings, cache_dir, cancel=cancel))
+    anchor_graphs: GraphRegistry | None = None
+    if _needs_axis_anchor(settings):
+        # The street axis is the roadway centreline, so a walk-only run still needs
+        # the drive graph — as geometry only. A failure here downgrades the run to
+        # per-sidewalk segments with a warning; it must not fail the run.
+        try:
+            anchor = load_or_fetch_graph(boundary, "drive", settings, cache_dir, cancel=cancel)
+        except SegXError as exc:
+            warnings.warn(
+                f"collapse_to_axis: could not load the drive graph that anchors the street axis ({exc}); "
+                "the pedestrian network is measured per sidewalk in this run.",
+                UserWarning,
+                stacklevel=2,
+            )
+        else:
+            anchor_graphs = GraphRegistry()
+            anchor_graphs.register("drive", anchor)
 
     _stage("load_pois", f"fetcher={poi_fetcher}")
     pois = load_pois(boundary, settings, cache_dir=cache_dir, fetcher=poi_fetcher, cancel=cancel)
@@ -179,6 +223,7 @@ def ingest(
         graphs=graphs,
         pois=pois,
         od_pairs=od_pairs,
+        anchor_graphs=anchor_graphs,
     )
 
 
@@ -632,15 +677,17 @@ def _expand_transit(
 def _resolve_street_space(state: IngestResult, settings: Settings):
     """Resolve the canonical corridor map for this run, or ``None`` (P7.2).
 
-    Skipped when switched off or when the run holds a single mode graph — with one
-    mode there is nothing to pool across, and every segment would become its own
-    corridor anyway.
+    Skipped when switched off or when there is a single graph — with one mode
+    there is nothing to pool across and no roadway to collapse onto, and every
+    segment would become its own corridor anyway. An anchor-only ``drive`` graph
+    (``collapse_to_axis`` in a walk-only run) counts: it is what the axis is.
     """
-    if not settings.network.street_space.enabled or len(state.graphs.modes()) < 2:
+    graphs = _geometry_graphs(state)
+    if not settings.network.street_space.enabled or len(graphs.modes()) < 2:
         return None
     from segx.network.street_space import resolve_street_space
 
-    return resolve_street_space(state.graphs, settings, working_crs=state.boundary.crs)
+    return resolve_street_space(graphs, settings, working_crs=state.boundary.crs)
 
 
 def _cross_mode_audit(edge_table: pd.DataFrame, state: IngestResult, street_space=None) -> dict:
@@ -706,10 +753,12 @@ def aggregate(
     street_space = _resolve_street_space(state, settings)
 
     _stage("aggregate_edges", f"{len(trajectories)} trajectories")
+    collapse = settings.network.street_space.collapse_to_axis and street_space is not None
     accumulator = EdgeAccumulator(
         settings,
         edge_layers=layers,
         edge_corridors=street_space.corridors if street_space is not None else None,
+        axis_map=street_space.axis_map() if collapse else None,
     )
     # Resolved before the stream so a switched-off metric's supporting work is
     # skipped too, not just its `compute` call.
@@ -771,6 +820,14 @@ def aggregate(
         # `None` when no active metric asked for path shape — not measured, as
         # against measured-and-empty.
         "fragmentation": path_accumulator.stats() if path_accumulator is not None else None,
+        # Invariant #2: asked-for-but-not-applied (no roadway anchor) must be
+        # distinguishable from off, and both from how much it actually merged.
+        "axis_collapse": {
+            "requested": settings.network.street_space.enabled and settings.network.street_space.collapse_to_axis,
+            "applied": accumulator.n_axis_edges > 0,
+            "n_edges_onto_axis": accumulator.n_axis_edges,
+            "anchor_only_modes": sorted(set(_geometry_graphs(state).modes()) - set(state.graphs.modes())),
+        },
         "metrics_enabled": list(metric_names),
     }
     return AggregationResult(
@@ -806,6 +863,7 @@ def write(
         settings,
         output_dir,
         graphs=state.graphs,
+        geometry_graphs=_geometry_graphs(state),
         crs=state.boundary.crs if state.boundary is not None else None,
         routing_stats=routing.stats,
         od_spread=od_spread,

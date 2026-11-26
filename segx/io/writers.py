@@ -174,6 +174,7 @@ def build_provenance(
         "transit_source": transit_meta.get("transit_source") if transit_meta else None,
         "transit": transit_meta,
         "street_space_params": street_space.get("params") if street_space else None,
+        "axis_collapse": stats.get("axis_collapse"),
         "fragmentation_params": fragmentation.get("params") if fragmentation else None,
         "settings_json": settings.model_dump_json(),
     }
@@ -515,6 +516,7 @@ def write_outputs(
     output_dir: str | Path,
     *,
     graphs: GraphRegistry,
+    geometry_graphs: GraphRegistry | None = None,
     crs: str | None,
     routing_stats: dict | None = None,
     od_spread=None,
@@ -523,7 +525,9 @@ def write_outputs(
     """The ``write_outputs`` stage: ``segments.gpkg`` + ``metrics.xlsx`` (+ CSVs).
 
     *crs* is the working CRS the graphs are in (``boundary.crs``); when ``None``
-    the first graph's ``crs`` attribute is used.
+    the first graph's ``crs`` attribute is used. *geometry_graphs* (default:
+    *graphs*) is where segment lines are looked up — it adds an anchor-only
+    ``drive`` graph when pedestrian segments were collapsed onto the street axis.
     """
     import geopandas as gpd
     from pyogrio.errors import DataLayerError, DataSourceError
@@ -544,7 +548,8 @@ def write_outputs(
     provenance = build_provenance(settings, crs=crs, graphs=graphs, stats=aggregation.stats, written_at=written_at)
 
     wide, columns = segment_table(aggregation.edge_table, aggregation.metrics)
-    geometry, n_missing = resolve_geometries(wide, graphs) if not wide.empty else ([], 0)
+    lookup = geometry_graphs if geometry_graphs is not None else graphs
+    geometry, n_missing = resolve_geometries(wide, lookup) if not wide.empty else ([], 0)
     segments = gpd.GeoDataFrame(wide, geometry=gpd.GeoSeries(geometry, index=wide.index, crs=crs), crs=crs)
 
     rows_per_layer: dict[str, int] = {}
