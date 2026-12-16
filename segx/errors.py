@@ -101,6 +101,16 @@ class GeometryError(InputError):
     code = "input.geometry"
 
 
+class NetworkExtentError(InputError):
+    """The network area (``network.extent``) cannot be built or does not contain the study area.
+
+    Raised for a missing or empty extent polygon, a polygon that leaves part of
+    the study boundary outside, or a non-positive buffer.
+    """
+
+    code = "input.network_extent"
+
+
 # --------------------------------------------------------------------------- #
 # CRS                                                                          #
 # --------------------------------------------------------------------------- #
@@ -299,6 +309,7 @@ __all__ = [
     "ModeNotAvailableError",
     "ModeNotRegisteredError",
     "ModeShareUnavailableError",
+    "NetworkExtentError",
     "NetworkError",
     "OSMExtractError",
     "OSMFetchError",

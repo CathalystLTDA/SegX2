@@ -197,7 +197,7 @@ def fetch_route_relations(boundary: LoadedBoundary, settings: Settings) -> list[
     """
     from urllib.request import Request, urlopen
 
-    query = overpass_query(boundary.bbox_wgs84, settings.network.osm_snapshot_date)
+    query = overpass_query(boundary.network_bbox_wgs84, settings.network.osm_snapshot_date)
     request = Request(OVERPASS_URL, data=query.encode("utf-8"), headers={"User-Agent": "segx"})
     try:
         with urlopen(request, timeout=300) as response:  # noqa: S310 — fixed https endpoint
@@ -335,7 +335,7 @@ def fetch_transit_osm(
     pseudo_feed_hash = f"osm:{settings.network.osm_snapshot_date or 'live'}"
     overlay_digest = overlay_hash(transit.overlay_path)
     key = transit_cache_key(
-        boundary.bbox_wgs84, pseudo_feed_hash, transit.service_day, transit.service_window, overlay_digest
+        boundary.network_bbox_wgs84, pseudo_feed_hash, transit.service_day, transit.service_window, overlay_digest
     )
     root = transit_cache_dir(cache_dir, key)
     if (root / "manifest.json").exists():
@@ -350,7 +350,7 @@ def fetch_transit_osm(
         raise TransitDataMissingError(
             "no usable OSM public-transport route relations were found in the study area; "
             "supply a GTFS feed via transit.gtfs_path / transit.gtfs_url",
-            details={"bbox": list(boundary.bbox_wgs84), "n_relations": len(relations)},
+            details={"bbox": list(boundary.network_bbox_wgs84), "n_relations": len(relations)},
         )
 
     write_cached_feed(feed, root)

@@ -917,7 +917,9 @@ def load_gtfs(
 
     digest = feed_hash(path)
     overlay_digest = overlay_hash(transit.overlay_path)
-    key = transit_cache_key(boundary.bbox_wgs84, digest, transit.service_day, transit.service_window, overlay_digest)
+    key = transit_cache_key(
+        boundary.network_bbox_wgs84, digest, transit.service_day, transit.service_window, overlay_digest
+    )
     root = transit_cache_dir(cache_dir, key)
     if (root / "manifest.json").exists():
         return read_cached_feed(root)
@@ -925,7 +927,9 @@ def load_gtfs(
     tables = read_feed_tables(path)
     patterns, pattern_stops = build_patterns(tables, settings)
     stops = build_stops_gdf(tables["stops.txt"], working_crs=boundary.crs, geographic_crs=settings.crs.geographic_crs)
-    stops, patterns, pattern_stops = clip_patterns_to_boundary(stops, patterns, pattern_stops, boundary.geometry)
+    stops, patterns, pattern_stops = clip_patterns_to_boundary(
+        stops, patterns, pattern_stops, boundary.network_geometry
+    )
     pattern_stops = fill_missing_hop_times(stops, pattern_stops, speed_kmh=settings.network.drive_speed_fallback_kmh)
 
     feed = LoadedGTFS(

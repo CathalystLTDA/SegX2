@@ -904,6 +904,8 @@ def aggregate(
         # Invariant #7: where each OD flow's mode came from (a column, the
         # single-mode default, or a documented regional split) — M2.
         "od_modes": dict(state.od_pairs.mode_info) if getattr(state, "od_pairs", None) is not None else None,
+        # Invariant #7: the network area the run routed on (Task E).
+        "network_extent": state.boundary.extent_info() if getattr(state, "boundary", None) is not None else None,
     }
     return AggregationResult(
         edge_table=edge_table,

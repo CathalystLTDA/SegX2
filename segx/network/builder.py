@@ -303,7 +303,7 @@ def load_or_fetch_graph(
         return _build_transit_mode(boundary, settings, cache_dir, cancel=cancel)
 
     source = osm_source(settings)
-    key = cache_key(boundary.bbox_wgs84, settings.network.osm_snapshot_date, mode, source=source)
+    key = cache_key(boundary.network_bbox_wgs84, settings.network.osm_snapshot_date, mode, source=source)
     entry = cache_entry(cache_dir, key)
 
     if entry.exists:
@@ -318,11 +318,11 @@ def load_or_fetch_graph(
                 UserWarning,
                 stacklevel=2,
             )
-        raw = fetch_raw_graph(boundary.bbox_wgs84, mode, settings, cancel=cancel)
+        raw = fetch_raw_graph(boundary.network_bbox_wgs84, mode, settings, cancel=cancel)
         write_graph(
             raw,
             entry,
-            bbox=boundary.bbox_wgs84,
+            bbox=boundary.network_bbox_wgs84,
             snapshot_date=settings.network.osm_snapshot_date,
             network_type=mode,
             source=source,

@@ -476,6 +476,23 @@ class StreetSpaceConfig(BaseModel):
     )
 
 
+class NetworkExtentConfig(BaseModel):
+    """How far the routable network reaches beyond the study boundary (Task E).
+
+    The *study area* is the boundary the user loads: metrics, figures and
+    reports are about it. The *network area* is where streets, POIs and transit
+    are fetched and trips are routed. ``"boundary"`` (default) makes them the
+    same — every run and cache key is identical to before. ``"buffer"`` grows
+    the boundary by ``buffer_m`` metres in the working CRS; ``"polygon"`` reads
+    ``polygon_path`` (e.g. a metropolitan-region limit), which must contain the
+    study area.
+    """
+
+    mode: Literal["boundary", "buffer", "polygon"] = "boundary"
+    buffer_m: float = Field(default=10_000.0, gt=0)
+    polygon_path: str | None = None
+
+
 class NetworkConfig(BaseModel):
     """Per-mode routable-graph construction.
 
@@ -514,6 +531,8 @@ class NetworkConfig(BaseModel):
     fetch_backoff_s: float = Field(default=30.0, ge=0)
     # P7.2: cross-mode corridor resolution. See :class:`StreetSpaceConfig`.
     street_space: StreetSpaceConfig = Field(default_factory=StreetSpaceConfig)
+    # Task E: network area beyond the study boundary. See :class:`NetworkExtentConfig`.
+    extent: NetworkExtentConfig = Field(default_factory=NetworkExtentConfig)
 
 
 # --------------------------------------------------------------------------- #
@@ -1189,6 +1208,7 @@ __all__ = [
     "MetricsConfig",
     "NearestBindingConfig",
     "NetworkConfig",
+    "NetworkExtentConfig",
     "ODColumnMapping",
     "POIBindingConfig",
     "RouteSetConfig",

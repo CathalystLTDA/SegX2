@@ -221,7 +221,9 @@ def fetch_pois_osmnx(
     """
     import osmnx as ox
 
-    wgs_boundary = gpd.GeoSeries([boundary.geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
+    wgs_boundary = (
+        gpd.GeoSeries([boundary.network_geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
+    )
     out: dict[str, gpd.GeoDataFrame] = {}
     for category in settings.poi.categories_for("nearest"):
         tags = settings.poi.presets[category]
@@ -298,8 +300,10 @@ def fetch_pois_quackosm(
     categories = settings.poi.categories_for("nearest")
     if not categories:
         return {}
-    wgs_boundary = gpd.GeoSeries([boundary.geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
-    _check_pbf_covers(read_header(pbf_path).bbox_wgs84, boundary.bbox_wgs84, pbf_path)
+    wgs_boundary = (
+        gpd.GeoSeries([boundary.network_geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
+    )
+    _check_pbf_covers(read_header(pbf_path).bbox_wgs84, boundary.network_bbox_wgs84, pbf_path)
     check_cancel(cancel, stage="load_pois")
     gdf = convert_pbf_to_geodataframe(
         pbf_path,
@@ -396,7 +400,7 @@ def load_pois(
     cache_dir = cache_dir or settings.cache_dir
     categories = settings.poi.categories_for("nearest")
     source = osm_source(settings) if fetcher == "quackosm" else None
-    key = pois_cache_key(boundary.bbox_wgs84, settings.network.osm_snapshot_date, categories, source=source)
+    key = pois_cache_key(boundary.network_bbox_wgs84, settings.network.osm_snapshot_date, categories, source=source)
     cache_path = pois_cache_path(cache_dir, key)
 
     if cache_path.exists():
