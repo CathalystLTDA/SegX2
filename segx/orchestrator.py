@@ -574,6 +574,57 @@ class AggregationResult:
     ledger: WeightLedger
     stats: dict
     path_table: pd.DataFrame | None = None
+    #: Task E3, ``network.extent.report_outside = "separate"``: the segments
+    #: outside the study area, with their own per-segment metrics/summaries.
+    #: ``None`` otherwise (boundary-only network, or ``"drop"``).
+    region: RegionAggregation | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RegionAggregation:
+    """The part of a wider network outside the study area (Task E3, ``"separate"``)."""
+
+    edge_table: pd.DataFrame
+    metrics: dict[str, pd.DataFrame]
+    summaries: dict[str, pd.DataFrame]
+
+
+def split_by_study_area(
+    edge_table: pd.DataFrame, boundary: LoadedBoundary, geometry_graphs: GraphRegistry
+) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
+    """``(inside, outside, report)``: the edge-table rows whose segment touches the study area.
+
+    A segment counts as inside when its line *intersects* the study boundary, so
+    an edge crossing the city limit is reported whole, with its full mass (not
+    cut: mass is per traversal, not per metre). A segment whose line no graph
+    knows is kept inside and counted — dropping it would hide mass
+    (invariant #2).
+    """
+    import shapely
+
+    from segx.io.writers import resolve_geometries
+
+    keys = ["mode", "u", "v", "key"]
+    unique = edge_table.drop_duplicates(keys)[keys].reset_index(drop=True)
+    geoms, _ = resolve_geometries(unique, geometry_graphs)
+    known = np.array([g is not None for g in geoms], dtype=bool)
+    inside = np.ones(len(unique), dtype=bool)
+    if known.any():
+        study = boundary.geometry
+        shapely.prepare(study)
+        inside[known] = shapely.intersects(np.array([g for g in geoms if g is not None], dtype=object), study)
+    unique["_inside"] = inside
+    flags = edge_table[keys].merge(unique, on=keys, how="left")["_inside"].to_numpy(dtype=bool)
+    inside_table = edge_table.loc[flags].reset_index(drop=True)
+    outside_table = edge_table.loc[~flags].reset_index(drop=True)
+    report = {
+        "n_segments_inside": int(inside.sum()),
+        "n_segments_outside": int((~inside).sum()),
+        "n_segments_unknown_geometry": int((~known).sum()),
+        "mass_inside": float(inside_table["mass"].sum()) if "mass" in inside_table else 0.0,
+        "mass_outside": float(outside_table["mass"].sum()) if "mass" in outside_table else 0.0,
+    }
+    return inside_table, outside_table, report
 
 
 def _origin_vectors(population: PopulationResult) -> dict[str, DemoVector]:
@@ -883,6 +934,23 @@ def aggregate(
     edge_table = accumulator.to_frame()
     path_table = path_accumulator.to_frame() if path_accumulator is not None else None
 
+    # Task E3: with a network wider than the study boundary, the reported
+    # segments (and every per-segment metric and city-wide summary over them)
+    # are those touching the study area. Routing and the ledger keep it all.
+    boundary = getattr(state, "boundary", None)
+    region_table: pd.DataFrame | None = None
+    study_area: dict | None = None
+    if boundary is not None and boundary.extended:
+        report_outside = settings.network.extent.report_outside
+        if edge_table.empty:
+            study_area = {"n_segments_inside": 0, "n_segments_outside": 0, "n_segments_unknown_geometry": 0}
+            study_area |= {"mass_inside": 0.0, "mass_outside": 0.0}
+        else:
+            edge_table, outside, study_area = split_by_study_area(edge_table, boundary, _geometry_graphs(state))
+            if report_outside == "separate":
+                region_table = outside
+        study_area = {"report_outside": report_outside, **study_area}
+
     _stage("compute_metrics", ", ".join(metric_names))
     # Frames a metric may declare via `Metric.requires`, beyond the edge table.
     # A metric gets only what it names, so nothing can quietly grow a dependency
@@ -896,6 +964,18 @@ def aggregate(
         per_segment = metric.compute(edge_table, settings, **extras)
         metrics[name] = per_segment
         summaries[name] = metric.summarize(per_segment, settings)
+
+    region: RegionAggregation | None = None
+    if region_table is not None:
+        region_metrics: dict[str, pd.DataFrame] = {}
+        region_summaries: dict[str, pd.DataFrame] = {}
+        for name in metric_names:
+            metric = get_metric(name)()
+            extras = {key: extra_frames[key] for key in metric.requires}
+            per_segment = metric.compute(region_table, settings, **extras)
+            region_metrics[name] = per_segment
+            region_summaries[name] = metric.summarize(per_segment, settings)
+        region = RegionAggregation(edge_table=region_table, metrics=region_metrics, summaries=region_summaries)
 
     _stage("check_invariants", "weight conservation")
     ledger = accumulator.ledger()
@@ -935,6 +1015,8 @@ def aggregate(
         "od_scope": dict(state.od_pairs.scope_info) or None if getattr(state, "od_pairs", None) is not None else None,
         # Invariant #7: the network area the run routed on (Task E).
         "network_extent": state.boundary.extent_info() if getattr(state, "boundary", None) is not None else None,
+        # Task E3: what of the routed mass is reported as the study area's.
+        "study_area": study_area,
     }
     return AggregationResult(
         edge_table=edge_table,
@@ -943,6 +1025,7 @@ def aggregate(
         ledger=ledger,
         stats=stats,
         path_table=path_table,
+        region=region,
     )
 
 

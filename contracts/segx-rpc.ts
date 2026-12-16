@@ -287,6 +287,16 @@ export interface NetworkExtentStamp {
   study_bbox_wgs84: number[];
 }
 
+/** ``provenance.study_area``: routed mass reported as the city's vs. outside (Task E3). */
+export interface StudyAreaStamp {
+  report_outside: string;
+  n_segments_inside: number;
+  n_segments_outside: number;
+  n_segments_unknown_geometry: number;
+  mass_inside: number;
+  mass_outside: number;
+}
+
 /** ``provenance.od_scope``: which OD flows ``od_columns.scope`` kept (Task E2). */
 export interface ODScopeStamp {
   scope: string;
@@ -331,6 +341,8 @@ export interface WriteStats {
   n_segment_rows: number;
   n_segments_no_geometry: number;
   rows_per_layer: Record<string, number>;
+  n_region_segment_rows?: number;
+  n_region_segments_no_geometry?: number;
 }
 
 /** Payload of a successful ``run_pipeline`` reply (the full pipeline, P8). */

@@ -501,6 +501,13 @@ class NetworkExtentConfig(BaseModel):
     mode: Literal["boundary", "buffer", "polygon"] = "boundary"
     buffer_m: float = Field(default=10_000.0, gt=0)
     polygon_path: str | None = None
+    #: What a wider network does with the segments outside the study area
+    #: (Task E3). Per-segment outputs, per-segment metrics and their city-wide
+    #: summaries are always computed on the segments that touch the study area;
+    #: ``"drop"`` leaves the rest out of the outputs, ``"separate"`` also writes
+    #: them, with their own metrics, to ``segments_region.gpkg``. Routing and
+    #: the conservation ledger always cover the whole network area.
+    report_outside: Literal["drop", "separate"] = "drop"
 
 
 class NetworkConfig(BaseModel):

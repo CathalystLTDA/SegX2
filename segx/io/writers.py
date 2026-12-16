@@ -64,6 +64,9 @@ SEGMENT_KEYS: tuple[str, ...] = ("mode", "category", "binding", "u", "v", "key")
 PASSTHROUGH_COLUMNS: tuple[str, ...] = ("layer", "corridor", "length_m", "n_paths")
 
 SEGMENTS_FILENAME = "segments.gpkg"
+#: Task E3 (``network.extent.report_outside = "separate"``): the segments of a
+#: wider network that lie outside the study area, same layers and columns.
+SEGMENTS_REGION_FILENAME = "segments_region.gpkg"
 WORKBOOK_FILENAME = "metrics.xlsx"
 METADATA_TABLE = "segx_metadata"
 COLUMNS_TABLE = "segx_columns"
@@ -99,6 +102,8 @@ class WrittenOutputs:
     sheets: list[str]
     extra_paths: list[Path] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
+    region_segments_path: Path | None = None
+    region_layers: list[str] = field(default_factory=list)
 
     def artifacts(self) -> list[dict[str, Any]]:
         """JSON-native listing for the RPC result."""
@@ -106,6 +111,10 @@ class WrittenOutputs:
             {"kind": "segments", "path": str(self.segments_path), "layers": list(self.layers)},
             {"kind": "metrics", "path": str(self.workbook_path), "sheets": list(self.sheets)},
         ]
+        if self.region_segments_path is not None:
+            out.append(
+                {"kind": "segments_region", "path": str(self.region_segments_path), "layers": list(self.region_layers)}
+            )
         out.extend({"kind": "table", "path": str(p)} for p in self.extra_paths)
         return out
 
@@ -183,6 +192,7 @@ def build_provenance(
         "axis_collapse": stats.get("axis_collapse"),
         "network_extent": stats.get("network_extent"),
         "od_scope": stats.get("od_scope"),
+        "study_area": stats.get("study_area"),
         "fragmentation_params": fragmentation.get("params") if fragmentation else None,
         "settings_json": settings.model_dump_json(),
     }
@@ -537,7 +547,6 @@ def write_outputs(
     *graphs*) is where segment lines are looked up — it adds an anchor-only
     ``drive`` graph when pedestrian segments were collapsed onto the street axis.
     """
-    import geopandas as gpd
     from pyogrio.errors import DataLayerError, DataSourceError
 
     PyogrioError = (DataSourceError, DataLayerError)  # noqa: N806 - local alias of an exception tuple
@@ -555,10 +564,13 @@ def write_outputs(
 
     provenance = build_provenance(settings, crs=crs, graphs=graphs, stats=aggregation.stats, written_at=written_at)
 
-    wide, columns = segment_table(aggregation.edge_table, aggregation.metrics)
     lookup = geometry_graphs if geometry_graphs is not None else graphs
-    geometry, n_missing = resolve_geometries(wide, lookup) if not wide.empty else ([], 0)
-    segments = gpd.GeoDataFrame(wide, geometry=gpd.GeoSeries(geometry, index=wide.index, crs=crs), crs=crs)
+    # Task E3: a wider network flags every row (all inside here); the boundary-only
+    # outputs keep their columns exactly as before.
+    flag_study = aggregation.stats.get("study_area") is not None
+    segments, columns, n_missing = _segments_frame(
+        aggregation.edge_table, aggregation.metrics, lookup, crs, in_study=True if flag_study else None
+    )
 
     rows_per_layer: dict[str, int] = {}
     if not segments.empty:
@@ -569,6 +581,9 @@ def write_outputs(
         "n_segments_no_geometry": int(n_missing),
         "rows_per_layer": rows_per_layer,
     }
+    region = getattr(aggregation, "region", None)
+    region_path: Path | None = None
+    region_layers: list[str] = []
 
     segments_path = out / SEGMENTS_FILENAME
     workbook_path = out / WORKBOOK_FILENAME
@@ -584,6 +599,14 @@ def write_outputs(
             write_stats=write_stats,
         )
         sheet_names = write_metrics_workbook(sheets, workbook_path)
+        if region is not None:
+            region_segments, region_columns, region_missing = _segments_frame(
+                region.edge_table, region.metrics, lookup, crs, in_study=False
+            )
+            region_path = out / SEGMENTS_REGION_FILENAME
+            region_layers = write_segments(region_segments, region_columns, provenance, region_path)
+            write_stats["n_region_segment_rows"] = int(len(region_segments))
+            write_stats["n_region_segments_no_geometry"] = int(region_missing)
         if od_spread is not None:
             for frame, filename in (
                 (od_spread.per_origin, OD_SPREAD_BY_ORIGIN_CSV),
@@ -602,13 +625,41 @@ def write_outputs(
         sheets=sheet_names,
         extra_paths=extra,
         stats=write_stats,
+        region_segments_path=region_path,
+        region_layers=region_layers,
     )
+
+
+def _segments_frame(
+    edge_table: pd.DataFrame,
+    metrics: dict[str, pd.DataFrame],
+    lookup: GraphRegistry,
+    crs: str | None,
+    *,
+    in_study: bool | None,
+) -> tuple[gpd.GeoDataFrame, pd.DataFrame, int]:
+    """The segments GeoDataFrame, its column dictionary and the rows without a line.
+
+    *in_study* adds a constant ``in_study_area`` column (Task E3) when not ``None``.
+    """
+    import geopandas as gpd
+    import pandas as pd
+
+    wide, columns = segment_table(edge_table, metrics)
+    if in_study is not None:
+        wide["in_study_area"] = in_study
+        doc = {"column": "in_study_area", "kind": "edge", "metric": None, "source": "in_study_area"}
+        columns = pd.concat([columns, pd.DataFrame([{**doc, "attribute": None, "class": None}])], ignore_index=True)
+    geometry, n_missing = resolve_geometries(wide, lookup) if not wide.empty else ([], 0)
+    segments = gpd.GeoDataFrame(wide, geometry=gpd.GeoSeries(geometry, index=wide.index, crs=crs), crs=crs)
+    return segments, columns, n_missing
 
 
 __all__ = [
     "COLUMNS_TABLE",
     "METADATA_TABLE",
     "SEGMENTS_FILENAME",
+    "SEGMENTS_REGION_FILENAME",
     "SEGMENT_KEYS",
     "WORKBOOK_FILENAME",
     "WrittenOutputs",

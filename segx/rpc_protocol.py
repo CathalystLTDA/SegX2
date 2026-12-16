@@ -361,6 +361,20 @@ class NetworkExtentStamp(TypedDict):
     study_bbox_wgs84: list[float]
 
 
+class StudyAreaStamp(TypedDict):
+    """``provenance.study_area``: routed mass reported as the city's vs. outside (Task E3).
+
+    ``None`` in the provenance when the network is the study boundary itself.
+    """
+
+    report_outside: str  # "drop" | "separate"
+    n_segments_inside: int
+    n_segments_outside: int
+    n_segments_unknown_geometry: int
+    mass_inside: float
+    mass_outside: float
+
+
 class ODScopeStamp(TypedDict):
     """``provenance.od_scope``: which OD flows ``od_columns.scope`` kept (Task E2)."""
 
@@ -396,7 +410,7 @@ class DiversityStat(TypedDict):
 class Artifact(TypedDict):
     """One file the P8 writers produced, or one folder of figures."""
 
-    # "segments" (GeoPackage) | "metrics" (XLSX) | "table" (CSV) |
+    # "segments" (GeoPackage) | "segments_region" (GeoPackage, Task E3) | "metrics" (XLSX) | "table" (CSV) |
     # "figures:maps" | "figures:segments" | "figures:charts" | "figures:tables" (folders)
     kind: str
     path: str
@@ -421,6 +435,8 @@ class WriteStats(TypedDict):
     n_segment_rows: int
     n_segments_no_geometry: int
     rows_per_layer: dict[str, int]
+    n_region_segment_rows: NotRequired[int]  # report_outside = "separate" (Task E3)
+    n_region_segments_no_geometry: NotRequired[int]
 
 
 class RunResult(TypedDict):
@@ -566,6 +582,7 @@ EXPORTED_TYPES: tuple[type, ...] = (
     ODSnapAudit,
     SnappingAudit,
     NetworkExtentStamp,
+    StudyAreaStamp,
     ODScopeStamp,
     Conservation,
     DiversityStat,
