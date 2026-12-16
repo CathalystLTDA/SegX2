@@ -38,12 +38,20 @@ flows are distributed over walk / transit / drive with documented shares
 Where the modes came from is recorded on :attr:`LoadedODPairs.mode_info`
 (provenance ``od_mode_source``, invariant #7).
 
+Task E2: given the run's :class:`~segx.io.boundary.LoadedBoundary`, flows are
+kept by where their ends fall (``od_columns.scope``: study area, network area —
+see :class:`~segx.config.ODColumnMapping`) *before* any split, and every row
+carries ``origin_in_study`` / ``dest_in_study``. What was kept and dropped, and
+how many kept origins outside the city have no demographics to draw a class
+vector from, is recorded on :attr:`LoadedODPairs.scope_info`.
+
 If OD pairs are supplied, their distinct origins become *the* origin set —
 nothing is synthesised from demographics (see :mod:`segx.population.origins`).
 """
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -60,6 +68,7 @@ from segx.io.demographics import class_columns_for
 if TYPE_CHECKING:  # pragma: no cover
     from segx.config import ODColumnMapping, Settings
     from segx.data.mode_shares import ResolvedModeShare
+    from segx.io.boundary import LoadedBoundary
     from segx.io.demographics import LoadedDemographics
 
 
@@ -83,6 +92,7 @@ class LoadedODPairs:
 
     gdf: gpd.GeoDataFrame
     mode_info: dict[str, Any] = field(default_factory=dict)
+    scope_info: dict[str, Any] = field(default_factory=dict)
 
 
 def _endpoint_columns(
@@ -215,6 +225,7 @@ def load_od_pairs(
     working_crs: str,
     demographics: LoadedDemographics | None = None,
     mode_share: ResolvedModeShare | None = None,
+    boundary: LoadedBoundary | None = None,
 ) -> LoadedODPairs:
     """Read an OD-pairs file applying the configured column mapping.
 
@@ -229,6 +240,9 @@ def load_od_pairs(
     resolves it against the study area before building graphs). When it is
     ``None`` but a split is needed, it is resolved here without a location —
     fine for an explicit region or shares, a typed error for ``region='auto'``.
+
+    ``boundary`` (Task E2) applies ``od_columns.scope``; without it every row is
+    kept and no ``*_in_study`` flag is set (direct callers, older tests).
     """
     path = Path(path)
     if not path.exists():
@@ -340,6 +354,10 @@ def load_od_pairs(
                 if col in cols:
                     out[col] = df[col].astype(float).reset_index(drop=True)
 
+    scope_info: dict[str, Any] = {}
+    if boundary is not None:
+        out, scope_info = _apply_scope(out, boundary, settings, demographics)
+
     out["mode_share"] = 1.0
     if regional is not None:
         class_cols = [
@@ -364,7 +382,98 @@ def load_od_pairs(
             }
         )
 
-    return LoadedODPairs(gdf=out, mode_info=mode_info)
+    return LoadedODPairs(gdf=out, mode_info=mode_info, scope_info=scope_info)
+
+
+def resolve_scope(settings: Settings, boundary: LoadedBoundary) -> str:
+    """``od_columns.scope`` with ``"auto"`` resolved against the network extent."""
+    scope = settings.od_columns.scope
+    if scope == "auto":
+        return "touches_study" if boundary.extended else "all"
+    return scope
+
+
+def _apply_scope(
+    out: gpd.GeoDataFrame,
+    boundary: LoadedBoundary,
+    settings: Settings,
+    demographics: LoadedDemographics | None,
+) -> tuple[gpd.GeoDataFrame, dict[str, Any]]:
+    """Keep the rows ``od_columns.scope`` asks for; count the rest (Task E2)."""
+    scope = resolve_scope(settings, boundary)
+    dest = gpd.GeoSeries(out["dest_geom"].to_numpy(), crs=out.crs)
+    o_study = out.geometry.covered_by(boundary.geometry).to_numpy()
+    d_study = dest.covered_by(boundary.geometry).to_numpy()
+    if boundary.extended:
+        o_net = out.geometry.covered_by(boundary.network_geometry).to_numpy()
+        d_net = dest.covered_by(boundary.network_geometry).to_numpy()
+    else:
+        o_net, d_net = o_study, d_study
+    in_net = o_net & d_net
+    touches = o_study | d_study
+
+    if scope == "all":
+        keep = np.ones(len(out), dtype=bool)
+    elif scope == "study":
+        keep = o_study & d_study
+    elif scope == "touches_study":
+        keep = touches & in_net
+    else:  # network
+        keep = in_net
+
+    weight = out["weight"].to_numpy(dtype=float)
+    dropped_net = ~keep & ~in_net
+    dropped_study = ~keep & in_net
+    info: dict[str, Any] = {
+        "scope": scope,
+        "requested": settings.od_columns.scope,
+        "n_flows_in_file": len(out),
+        "n_flows_kept": int(keep.sum()),
+        "n_dropped_outside_network": int(dropped_net.sum()),
+        "n_dropped_outside_study": int(dropped_study.sum()),
+        "weight_in_file": float(weight.sum()),
+        "weight_kept": float(weight[keep].sum()),
+        "n_kept_origin_outside_study": int((keep & ~o_study).sum()),
+        "n_kept_dest_outside_study": int((keep & ~d_study).sum()),
+        "n_kept_outside_network": int((keep & ~in_net).sum()),
+        "n_kept_not_touching_study": int((keep & ~touches).sum()),
+    }
+
+    if keep.sum() == 0:
+        raise EmptyInputError(
+            f"no OD flow is left with od_columns.scope = {scope!r}: of {len(out)} rows, "
+            f"{info['n_dropped_outside_network']} have an end outside the network area and "
+            f"{info['n_dropped_outside_study']} do not reach the study area as the scope requires.",
+            details=info,
+        )
+
+    kept = out.loc[keep].copy()
+    kept["origin_in_study"] = o_study[keep]
+    kept["dest_in_study"] = d_study[keep]
+    kept = kept.reset_index(drop=True)
+
+    # An origin outside the city is placed by the OD file, but its class vector
+    # comes from the demographics layer when attribute_source == "demographics":
+    # a polygon layer of the city alone leaves those origins unresolved (NaN,
+    # flagged no_demographics — invariant #2). Count them so it is visible.
+    info["n_kept_outside_origins_without_demographics"] = 0
+    if demographics is not None and settings.demographics.attribute_source == "demographics":
+        known = set(demographics.gdf["id"].astype(str))
+        outside = ~kept["origin_in_study"].to_numpy()
+        missing = outside & ~kept["origin_id"].astype(str).isin(known).to_numpy()
+        n_missing = int(missing.sum())
+        info["n_kept_outside_origins_without_demographics"] = n_missing
+        if n_missing:
+            n_origins = kept.loc[missing, "origin_id"].nunique()
+            warnings.warn(
+                f"{n_missing} kept OD flow(s) from {n_origins} origin(s) outside the study area have no "
+                "matching row in the demographics layer; their class vector is unknown and they deposit "
+                "nothing (flagged no_demographics). Give a demographics layer that covers the network area, "
+                "or class columns on the OD file (attribute_source = 'od').",
+                UserWarning,
+                stacklevel=3,
+            )
+    return kept, info
 
 
 def _single_modes(mapping: ODColumnMapping, category: pd.Series) -> set[tuple[str, str]]:
@@ -432,4 +541,4 @@ def origin_points(loaded: LoadedODPairs) -> gpd.GeoDataFrame:
     return g.reset_index(drop=True)
 
 
-__all__ = ["LoadedODPairs", "load_od_pairs", "od_has_mode_column", "origin_points"]
+__all__ = ["LoadedODPairs", "load_od_pairs", "od_has_mode_column", "origin_points", "resolve_scope"]

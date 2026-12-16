@@ -141,10 +141,19 @@ class TransitInfo(TypedDict):
     service_window_note: str
 
 
+class NetworkExtentOptions(TypedDict):
+    """``describe.network.extent``: how far the network may reach (Task E)."""
+
+    modes: list[str]  # "boundary" | "buffer" | "polygon"
+    default_buffer_m: float
+    od_scopes: list[str]  # od_columns.scope values
+
+
 class NetworkInfo(TypedDict):
     modes: list[str]
     engines: list[str]
     transit: TransitInfo
+    extent: NetworkExtentOptions
 
 
 class PoiPreset(TypedDict):
@@ -260,6 +269,7 @@ class ODColumns(TypedDict):
     fallback_mode: str
     default_weight: float
     default_mode_split: DefaultModeSplit
+    scope: Literal["auto", "all", "study", "touches_study", "network"]
 
 
 class InputPreset(TypedDict):
@@ -325,12 +335,48 @@ class BindingReachability(TypedDict):
     reasons: dict[str, int]
 
 
+class ODSnapAudit(TypedDict):
+    """OD endpoints snapped beyond tolerance, by where the endpoint is (Task E2)."""
+
+    inside_study: int
+    outside_study: int
+
+
 class SnappingAudit(TypedDict):
     """``reachability["snapping"]``: snaps beyond tolerance are flagged, not dropped."""
 
     origins_over_tolerance: int
     pois_over_tolerance: int
+    od_endpoints_over_tolerance: ODSnapAudit | None  # None without OD pairs
     tolerance_m: float
+
+
+class NetworkExtentStamp(TypedDict):
+    """``provenance.network_extent``: the network area the run routed on (Task E)."""
+
+    mode: str  # "boundary" | "buffer" | "polygon"
+    buffer_m: float | None
+    polygon_digest: str | None
+    bbox_wgs84: list[float]
+    study_bbox_wgs84: list[float]
+
+
+class ODScopeStamp(TypedDict):
+    """``provenance.od_scope``: which OD flows ``od_columns.scope`` kept (Task E2)."""
+
+    scope: str  # resolved: "all" | "study" | "touches_study" | "network"
+    requested: str  # as configured, may be "auto"
+    n_flows_in_file: int
+    n_flows_kept: int
+    n_dropped_outside_network: int
+    n_dropped_outside_study: int
+    weight_in_file: float
+    weight_kept: float
+    n_kept_origin_outside_study: int
+    n_kept_dest_outside_study: int
+    n_kept_outside_network: int
+    n_kept_not_touching_study: int
+    n_kept_outside_origins_without_demographics: int
 
 
 class Conservation(TypedDict):
@@ -499,6 +545,7 @@ EXPORTED_TYPES: tuple[type, ...] = (
     EngineInfo,
     MetricInfo,
     TransitInfo,
+    NetworkExtentOptions,
     NetworkInfo,
     PoiPreset,
     AttributeInfo,
@@ -516,7 +563,10 @@ EXPORTED_TYPES: tuple[type, ...] = (
     RunParams,
     RunCounts,
     BindingReachability,
+    ODSnapAudit,
     SnappingAudit,
+    NetworkExtentStamp,
+    ODScopeStamp,
     Conservation,
     DiversityStat,
     Artifact,

@@ -77,7 +77,7 @@ from typing import Any, TextIO
 # Importing entropy registers the P4 metrics (``diversity`` etc.) so ``describe``
 # reports them as available — same registration side-effect the orchestrator uses.
 import segx.metrics.entropy  # noqa: E402,F401
-from segx.config import DEFAULT_POI_PRESETS, DemographicSchema, ODColumnMapping, Settings
+from segx.config import DEFAULT_POI_PRESETS, DemographicSchema, NetworkExtentConfig, ODColumnMapping, Settings
 from segx.data.mode_shares import load_table as load_mode_share_table
 from segx.data.mode_shares import preview_mode_share
 from segx.errors import OperationCancelled, SegXError
@@ -315,6 +315,13 @@ def _describe() -> dict[str, Any]:
                     "and the GTFS spelling ('22:00','26:00') are one window; > 4 h warns, "
                     "> 24 h is rejected."
                 ),
+            },
+            # Task E: how far the network reaches beyond the study boundary, and
+            # which OD flows a wider network keeps (od_columns.scope).
+            "extent": {
+                "modes": ["boundary", "buffer", "polygon"],
+                "default_buffer_m": NetworkExtentConfig().buffer_m,
+                "od_scopes": ["auto", "all", "study", "touches_study", "network"],
             },
         },
         "poi_presets": {name: {"tags": tags} for name, tags in DEFAULT_POI_PRESETS.items()},

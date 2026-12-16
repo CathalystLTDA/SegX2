@@ -87,10 +87,18 @@ export interface TransitInfo {
   service_window_note: string;
 }
 
+/** ``describe.network.extent``: how far the network may reach (Task E). */
+export interface NetworkExtentOptions {
+  modes: string[];
+  default_buffer_m: number;
+  od_scopes: string[];
+}
+
 export interface NetworkInfo {
   modes: string[];
   engines: string[];
   transit: TransitInfo;
+  extent: NetworkExtentOptions;
 }
 
 /** One POI category: an OSMnx/QuackOSM-style tag filter. */
@@ -199,6 +207,7 @@ export interface ODColumns {
   fallback_mode: string;
   default_weight: number;
   default_mode_split: DefaultModeSplit;
+  scope: "auto" | "all" | "study" | "touches_study" | "network";
 }
 
 /** A starting point for the host's column mapping (one per data family). */
@@ -255,11 +264,44 @@ export interface BindingReachability {
   reasons: Record<string, number>;
 }
 
+/** OD endpoints snapped beyond tolerance, by where the endpoint is (Task E2). */
+export interface ODSnapAudit {
+  inside_study: number;
+  outside_study: number;
+}
+
 /** ``reachability["snapping"]``: snaps beyond tolerance are flagged, not dropped. */
 export interface SnappingAudit {
   origins_over_tolerance: number;
   pois_over_tolerance: number;
+  od_endpoints_over_tolerance: ODSnapAudit | null;
   tolerance_m: number;
+}
+
+/** ``provenance.network_extent``: the network area the run routed on (Task E). */
+export interface NetworkExtentStamp {
+  mode: string;
+  buffer_m: number | null;
+  polygon_digest: string | null;
+  bbox_wgs84: number[];
+  study_bbox_wgs84: number[];
+}
+
+/** ``provenance.od_scope``: which OD flows ``od_columns.scope`` kept (Task E2). */
+export interface ODScopeStamp {
+  scope: string;
+  requested: string;
+  n_flows_in_file: number;
+  n_flows_kept: number;
+  n_dropped_outside_network: number;
+  n_dropped_outside_study: number;
+  weight_in_file: number;
+  weight_kept: number;
+  n_kept_origin_outside_study: number;
+  n_kept_dest_outside_study: number;
+  n_kept_outside_network: number;
+  n_kept_not_touching_study: number;
+  n_kept_outside_origins_without_demographics: number;
 }
 
 export interface Conservation {

@@ -315,6 +315,16 @@ class ODColumnMapping(BaseModel):
     #: Used instead of the two fields above when the file has no mode column and
     #: this is enabled (task M; applied by the OD loader from M2 on).
     default_mode_split: DefaultModeSplitConfig = Field(default_factory=DefaultModeSplitConfig)
+    #: Which flows to keep, by where their ends fall (Task E2). ``"all"`` keeps
+    #: every row (the behaviour before Task E: an end outside the network snaps
+    #: to its edge and is flagged ``over_tolerance``). ``"study"``: both ends in
+    #: the study area. ``"touches_study"``: at least one end in the study area,
+    #: both in the network area — commuters from the neighbouring towns.
+    #: ``"network"``: both ends in the network area, even if neither is in the
+    #: study area (flows that may only cross it). ``"auto"`` = ``"all"`` while
+    #: ``network.extent.mode == "boundary"``, ``"touches_study"`` otherwise.
+    #: Dropped flows are counted (``od_scope`` in the provenance), never hidden.
+    scope: Literal["auto", "all", "study", "touches_study", "network"] = "auto"
 
     def mode_for(self, category: str) -> str:
         return self.default_mode_by_category.get(category, self.fallback_mode)

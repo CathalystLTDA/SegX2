@@ -182,6 +182,7 @@ def build_provenance(
         "street_space_params": street_space.get("params") if street_space else None,
         "axis_collapse": stats.get("axis_collapse"),
         "network_extent": stats.get("network_extent"),
+        "od_scope": stats.get("od_scope"),
         "fragmentation_params": fragmentation.get("params") if fragmentation else None,
         "settings_json": settings.model_dump_json(),
     }

@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import geopandas as gpd
+import numpy as np
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator
 from segx.aggregation.path_accumulator import PathAccumulator
@@ -259,7 +260,12 @@ def ingest(
     if od_pairs_path is not None:
         _stage("load_od_pairs", str(od_pairs_path))
         od_pairs = load_od_pairs(
-            od_pairs_path, settings, working_crs=boundary.crs, demographics=demographics, mode_share=mode_share
+            od_pairs_path,
+            settings,
+            working_crs=boundary.crs,
+            demographics=demographics,
+            mode_share=mode_share,
+            boundary=boundary,
         )
 
     return IngestResult(
@@ -390,15 +396,26 @@ def _routable_pois(
 
 
 def _routable_od_pairs(
-    od_pairs: gpd.GeoDataFrame, graphs: GraphRegistry, settings: Settings, *, working_crs: str
+    od_pairs: gpd.GeoDataFrame,
+    graphs: GraphRegistry,
+    settings: Settings,
+    *,
+    working_crs: str,
+    audit: dict[str, int] | None = None,
 ) -> list[RoutableODPair]:
     """Snap each OD endpoint to *its pair's* mode graph; one record per pair.
 
     OD ``mode`` values are normalised to the network's graph keys (e.g. ``car`` →
     ``drive``) via :data:`_OD_MODE_ALIAS`; an unknown/unregistered mode raises a
     typed :class:`~segx.errors.ModeNotRegisteredError` via ``GraphRegistry.get``.
+
+    *audit*, when given, is filled with the endpoints snapped farther than
+    ``snap_tolerance_m``, split by whether the endpoint is in the study area
+    (Task E2; rows without ``*_in_study`` flags count as inside).
     """
     out: list[RoutableODPair] = []
+    if audit is not None:
+        audit.update({"inside_study": 0, "outside_study": 0})
     od = od_pairs.copy()
     od["_graph_mode"] = od["mode"].astype(str).map(lambda m: _OD_MODE_ALIAS.get(m, m))
     for graph_mode, sub in od.groupby("_graph_mode"):
@@ -409,6 +426,14 @@ def _routable_od_pairs(
         o = snap_points(origins_gdf, graph, settings, working_crs=working_crs, node_subset=subset)
         d = snap_points(dests_gdf, graph, settings, working_crs=working_crs, node_subset=subset)
         o_nodes, d_nodes = o.gdf["node_id"].to_numpy(), d.gdf["node_id"].to_numpy()
+        if audit is not None:
+            for flag_col, snapped in (("origin_in_study", o), ("dest_in_study", d)):
+                over = snapped.gdf["over_tolerance"].to_numpy(dtype=bool)
+                inside = (
+                    sub[flag_col].to_numpy(dtype=bool) if flag_col in sub.columns else np.ones(len(sub), dtype=bool)
+                )
+                audit["inside_study"] += int((over & inside).sum())
+                audit["outside_study"] += int((over & ~inside).sum())
         for (idx, row), onode, dnode in zip(sub.iterrows(), o_nodes, d_nodes, strict=True):
             out.append(
                 RoutableODPair(
@@ -485,8 +510,9 @@ def route(
         population.origins, access_graph, settings, working_crs=working_crs
     )
     pois_by_category, pois_over_tol = _routable_pois(state.pois.gdf, access_graph, settings, working_crs=working_crs)
+    od_over_tol: dict[str, int] = {}
     routable_pairs = (
-        _routable_od_pairs(state.od_pairs.gdf, state.graphs, settings, working_crs=working_crs)
+        _routable_od_pairs(state.od_pairs.gdf, state.graphs, settings, working_crs=working_crs, audit=od_over_tol)
         if state.od_pairs is not None
         else []
     )
@@ -513,6 +539,7 @@ def route(
     stats["snapping"] = {
         "origins_over_tolerance": origins_over_tol,
         "pois_over_tolerance": pois_over_tol,
+        "od_endpoints_over_tolerance": od_over_tol or None,
         "tolerance_m": settings.network.snap_tolerance_m,
     }
     return RoutingResult(trajectories=trajectories, stats=stats)
@@ -904,6 +931,8 @@ def aggregate(
         # Invariant #7: where each OD flow's mode came from (a column, the
         # single-mode default, or a documented regional split) — M2.
         "od_modes": dict(state.od_pairs.mode_info) if getattr(state, "od_pairs", None) is not None else None,
+        # Which OD flows the scope kept and dropped (Task E2).
+        "od_scope": dict(state.od_pairs.scope_info) or None if getattr(state, "od_pairs", None) is not None else None,
         # Invariant #7: the network area the run routed on (Task E).
         "network_extent": state.boundary.extent_info() if getattr(state, "boundary", None) is not None else None,
     }
