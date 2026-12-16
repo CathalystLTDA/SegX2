@@ -194,6 +194,7 @@ class ResolvedModeShare:
     method: str  # "split" | "assign"
     matched_city: str | None = None  # the ModalShare city ``auto`` matched
     matched_km: float | None = None
+    population: float | None = None  # the population that picked a Brazilian band
 
     @property
     def od_mode_source(self) -> str:
@@ -356,7 +357,13 @@ def resolve_mode_share(
     pop = float(config.population or population or 0)
     if config.region != "auto":
         entry = _entry(config.region, pop, table)
-        return ResolvedModeShare(key=entry.key, shares=dict(entry.shares), source=entry.source, method=config.method)
+        return ResolvedModeShare(
+            key=entry.key,
+            shares=dict(entry.shares),
+            source=entry.source,
+            method=config.method,
+            population=pop if entry.source == SOURCE_ANTP else None,
+        )
 
     if centroid_wgs84 is None:
         raise ModeShareUnavailableError(
@@ -384,6 +391,7 @@ def resolve_mode_share(
         method=config.method,
         matched_city=f"{city['City']}, {city['Country']}",
         matched_km=round(km, 1),
+        population=pop if entry.source == SOURCE_ANTP else None,
     )
 
 

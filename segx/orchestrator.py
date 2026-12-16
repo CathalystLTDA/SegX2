@@ -28,10 +28,11 @@ import geopandas as gpd
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator
 from segx.aggregation.path_accumulator import PathAccumulator
-from segx.errors import SegXError
+from segx.data.mode_shares import ResolvedModeShare, resolve_mode_share
+from segx.errors import ModeNotAvailableError, SegXError
 from segx.io.boundary import LoadedBoundary, load_boundary
 from segx.io.demographics import LoadedDemographics, class_columns_for, load_demographics
-from segx.io.od_pairs import LoadedODPairs, load_od_pairs
+from segx.io.od_pairs import LoadedODPairs, load_od_pairs, od_has_mode_column
 from segx.io.pois import LoadedPOIs, load_pois
 from segx.io.writers import WrittenOutputs, write_outputs
 from segx.metrics.registry import available_metrics, get_metric
@@ -153,6 +154,42 @@ def _needs_axis_anchor(settings: Settings) -> bool:
     return cfg.enabled and cfg.collapse_to_axis and "drive" not in modes and street_mode
 
 
+def _resolve_od_mode_share(
+    od_pairs_path: str | Path,
+    settings: Settings,
+    boundary: LoadedBoundary,
+    demographics: LoadedDemographics,
+) -> ResolvedModeShare | None:
+    """The default mode split an OD file without a mode column will use, or ``None``.
+
+    ``None`` when the split is off or the file has its own mode column. Resolved
+    against the study area: ``auto`` needs the boundary's centroid (WGS84), a
+    Brazilian band the population — the config's, else the demographics layer's
+    total when that layer carries one (``attribute_source == "demographics"``).
+    Raises :class:`~segx.errors.ModeNotAvailableError` when a mode with a
+    non-zero share has no graph in ``network.modes``.
+    """
+    cfg = settings.od_columns.default_mode_split
+    if not cfg.enabled or od_has_mode_column(od_pairs_path, settings.od_columns):
+        return None
+    centroid = gpd.GeoSeries([boundary.geometry.centroid], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
+    population = None
+    if settings.demographics.attribute_source == "demographics":
+        population = float(demographics.gdf["pop"].sum())
+    resolved = resolve_mode_share(cfg, centroid_wgs84=(centroid.x, centroid.y), population=population)
+    needed = sorted(m for m, s in resolved.shares.items() if s > 0)
+    missing = [m for m in needed if m not in settings.network.modes]
+    if missing:
+        raise ModeNotAvailableError(
+            f"the default mode split ({resolved.od_mode_source}) sends flows on {needed}, but network.modes "
+            f"is {list(settings.network.modes)}. Add {missing} to network.modes"
+            + (" and set transit.enabled=true" if "transit" in missing else "")
+            + ", or give explicit shares without them.",
+            details={"needed": needed, "missing": missing, "network_modes": list(settings.network.modes)},
+        )
+    return resolved
+
+
 def ingest(
     settings: Settings,
     *,
@@ -187,6 +224,12 @@ def ingest(
     _stage("load_demographics", str(demographics_path))
     demographics = load_demographics(demographics_path, settings, working_crs=boundary.crs)
 
+    # Resolved before any graph is fetched: a split that needs a graph the run
+    # does not build must fail now, not after minutes of OSM download.
+    mode_share = (
+        _resolve_od_mode_share(od_pairs_path, settings, boundary, demographics) if od_pairs_path is not None else None
+    )
+
     _stage("build_networks", f"modes={settings.network.modes}")
     graphs = GraphRegistry()
     for mode in settings.network.modes:
@@ -215,7 +258,9 @@ def ingest(
     od_pairs: LoadedODPairs | None = None
     if od_pairs_path is not None:
         _stage("load_od_pairs", str(od_pairs_path))
-        od_pairs = load_od_pairs(od_pairs_path, settings, working_crs=boundary.crs, demographics=demographics)
+        od_pairs = load_od_pairs(
+            od_pairs_path, settings, working_crs=boundary.crs, demographics=demographics, mode_share=mode_share
+        )
 
     return IngestResult(
         boundary=boundary,
@@ -554,22 +599,48 @@ def _scale_vector(vector: DemoVector, w: float) -> DemoVector:
     return {attr: {cls: m * w for cls, m in classes.items()} for attr, classes in vector.items()}
 
 
+def _od_mode_shares(state: IngestResult) -> dict[str, float] | None:
+    """``"od<idx>" -> mode_share`` for OD rows a default ``split`` divided, else ``None``.
+
+    Keyed like :func:`_od_flow_vectors` (the OD trajectory's ``destination_id``).
+    Only rows with a share below 1 are listed, so a run without a split pays
+    nothing.
+    """
+    if state.od_pairs is None or "mode_share" not in state.od_pairs.gdf.columns:
+        return None
+    shares = state.od_pairs.gdf["mode_share"].astype(float)
+    split = shares[shares != 1.0]
+    if split.empty:
+        return None
+    return {f"od{idx}": float(s) for idx, s in split.items()}
+
+
 def _demo_vector_for(
     trajectory: Trajectory,
     origin_vectors: dict[str, DemoVector],
     od_flow_vectors: dict[str, DemoVector] | None,
+    od_mode_shares: dict[str, float] | None = None,
 ) -> DemoVector:
     """The per-class vector to deposit for *trajectory* (per-flow for OD, else
     origin), scaled by the route-set choice weight ``route_weight`` so a flow's
-    mass splits across its *k* routes with ``Σ wᵢ = 1`` (P4.5)."""
+    mass splits across its *k* routes with ``Σ wᵢ = 1`` (P4.5).
+
+    A flow a default mode ``split`` divided (M2) deposits its share of the mass on
+    each mode's row. A per-flow vector already carries that share (the loader
+    scaled the class columns); the **origin's** vector does not, so it is scaled
+    here by the row's ``mode_share`` — otherwise each mode would deposit the whole
+    origin and the split would triple the mass.
+    """
+    weight = trajectory.route_weight
+    vector = None
     if od_flow_vectors is not None and trajectory.binding == "od":
         vector = od_flow_vectors.get(str(trajectory.destination_id))
-        if vector is None:
-            vector = origin_vectors[str(trajectory.origin_id)]
-    else:
+    if vector is None:
         vector = origin_vectors[str(trajectory.origin_id)]
-    if trajectory.route_weight != 1.0:
-        return _scale_vector(vector, trajectory.route_weight)
+        if od_mode_shares is not None and trajectory.binding == "od":
+            weight *= od_mode_shares.get(str(trajectory.destination_id), 1.0)
+    if weight != 1.0:
+        return _scale_vector(vector, weight)
     return vector
 
 
@@ -776,8 +847,9 @@ def aggregate(
         path_accumulator = PathAccumulator(settings, node_xy, edge_xy)
     origin_vectors = _origin_vectors(population)
     od_flow_vectors = _od_flow_vectors(state, settings)
+    od_mode_shares = _od_mode_shares(state)
     for trajectory in trajectories:
-        demo_vector = _demo_vector_for(trajectory, origin_vectors, od_flow_vectors)
+        demo_vector = _demo_vector_for(trajectory, origin_vectors, od_flow_vectors, od_mode_shares)
         accumulator.add(trajectory, demo_vector)
         if path_accumulator is not None:
             path_accumulator.add(trajectory, demo_vector)
@@ -829,6 +901,9 @@ def aggregate(
             "anchor_only_modes": sorted(set(_geometry_graphs(state).modes()) - set(state.graphs.modes())),
         },
         "metrics_enabled": list(metric_names),
+        # Invariant #7: where each OD flow's mode came from (a column, the
+        # single-mode default, or a documented regional split) — M2.
+        "od_modes": dict(state.od_pairs.mode_info) if getattr(state, "od_pairs", None) is not None else None,
     }
     return AggregationResult(
         edge_table=edge_table,

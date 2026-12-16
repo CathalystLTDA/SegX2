@@ -151,6 +151,8 @@ def build_provenance(
     cross_mode = stats.get("cross_mode") or {}
     street_space = cross_mode.get("street_space") or None
     fragmentation = stats.get("fragmentation")
+    od_modes = stats.get("od_modes") or None
+    od_mode_split = {k: v for k, v in od_modes.items() if k != "source"} if od_modes else None
     route_set = settings.routing.route_set
 
     return {
@@ -173,6 +175,10 @@ def build_provenance(
         # once they are rows, so the source is stamped at the top level.
         "transit_source": transit_meta.get("transit_source") if transit_meta else None,
         "transit": transit_meta,
+        # Invariant #7, as for transit: a mode read from the file, the single-mode
+        # default and a documented regional split give rows that look alike.
+        "od_mode_source": od_modes.get("source") if od_modes else None,
+        "od_mode_split": od_mode_split or None,
         "street_space_params": street_space.get("params") if street_space else None,
         "axis_collapse": stats.get("axis_collapse"),
         "fragmentation_params": fragmentation.get("params") if fragmentation else None,

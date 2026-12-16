@@ -22,17 +22,34 @@ supply *any one* of (geom | WKT | lon+lat | id-ref) per endpoint.
 optional; missing ones fall back to the mapping's ``default_*`` values (and
 ``mode`` defaults to :meth:`ODColumnMapping.mode_for` of the row's category).
 
+With no mode column and ``od_columns.default_mode_split.enabled`` (task M2),
+flows are distributed over walk / transit / drive with documented shares
+(:mod:`segx.data.mode_shares`) instead:
+
+* ``split`` — each flow becomes one row per mode with ``weight × shareₘ``; the
+  per-class count columns (``attribute_source == "od"``) are scaled by the same
+  share, so every origin's and every flow's class mass is conserved. Each row
+  carries ``mode_share`` so a caller that deposits the *origin's* vector instead
+  (``attribute_source == "demographics"``) can scale it too.
+* ``assign`` — each flow keeps its row and gets one mode, drawn by a stable hash
+  of ``(origin_id, dest_id, category)`` against the cumulative shares: no seed,
+  the same file always gives the same modes.
+
+Where the modes came from is recorded on :attr:`LoadedODPairs.mode_info`
+(provenance ``od_mode_source``, invariant #7).
+
 If OD pairs are supplied, their distinct origins become *the* origin set —
 nothing is synthesised from demographics (see :mod:`segx.population.origins`).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
 from shapely import wkt as shp_wkt
 
@@ -42,6 +59,7 @@ from segx.io.demographics import class_columns_for
 
 if TYPE_CHECKING:  # pragma: no cover
     from segx.config import ODColumnMapping, Settings
+    from segx.data.mode_shares import ResolvedModeShare
     from segx.io.demographics import LoadedDemographics
 
 
@@ -55,10 +73,16 @@ class LoadedODPairs:
     The active geometry on :attr:`gdf` is the **origin** point; the destination
     point lives on a parallel column ``dest_geom`` (also in the working CRS).
     Other columns: ``origin_id`` (str), ``dest_id`` (str), ``category`` (str),
-    ``mode`` (str), ``weight`` (float).
+    ``mode`` (str), ``weight`` (float), ``mode_share`` (float, 1.0 unless a
+    ``split`` divided the flow).
+
+    :attr:`mode_info` says where ``mode`` came from: ``source`` (the provenance
+    stamp ``od_mode_source``), and for a regional default the shares, method,
+    table key and how many file rows became how many flows.
     """
 
     gdf: gpd.GeoDataFrame
+    mode_info: dict[str, Any] = field(default_factory=dict)
 
 
 def _endpoint_columns(
@@ -190,6 +214,7 @@ def load_od_pairs(
     *,
     working_crs: str,
     demographics: LoadedDemographics | None = None,
+    mode_share: ResolvedModeShare | None = None,
 ) -> LoadedODPairs:
     """Read an OD-pairs file applying the configured column mapping.
 
@@ -199,6 +224,11 @@ def load_od_pairs(
     (``settings.demographics.attribute_source == 'od'``), the schema's per-class
     columns are carried through onto the returned frame so
     :mod:`segx.population.attributes` can sum them per origin.
+
+    ``mode_share`` is the already-resolved default split (the orchestrator
+    resolves it against the study area before building graphs). When it is
+    ``None`` but a split is needed, it is resolved here without a location —
+    fine for an explicit region or shares, a typed error for ``region='auto'``.
     """
     path = Path(path)
     if not path.exists():
@@ -263,10 +293,24 @@ def load_od_pairs(
     else:
         category = pd.Series([mapping.default_category] * n)
 
+    split_cfg = mapping.default_mode_split
+    regional: ResolvedModeShare | None = None
     if mapping.mode in cols:
         mode = df[mapping.mode].astype(str).reset_index(drop=True)
+        mode_info: dict[str, Any] = {"source": f"column:{mapping.mode}"}
+    elif split_cfg.enabled:
+        if mode_share is None:
+            from segx.data.mode_shares import resolve_mode_share
+
+            mode_share = resolve_mode_share(split_cfg)
+        regional = mode_share
+        mode = pd.Series([""] * n)  # filled by _apply_mode_share below
+        mode_info = {"source": regional.od_mode_source}
     else:
         mode = category.map(mapping.mode_for)
+        mode_info = {
+            "source": "single_default:" + ",".join(f"{c}={m}" for c, m in sorted(_single_modes(mapping, category)))
+        }
 
     if mapping.weight in cols:
         weight = df[mapping.weight].astype(float).reset_index(drop=True)
@@ -296,7 +340,88 @@ def load_od_pairs(
                 if col in cols:
                     out[col] = df[col].astype(float).reset_index(drop=True)
 
-    return LoadedODPairs(gdf=out)
+    out["mode_share"] = 1.0
+    if regional is not None:
+        class_cols = [
+            col
+            for attr in settings.demographics.attributes
+            for col in class_columns_for(attr)
+            if settings.demographics.attribute_source == "od" and col in out.columns
+        ]
+        n_in_file = len(out)
+        out = _apply_mode_share(out, regional, class_cols)
+        mode_info.update(
+            {
+                "method": regional.method,
+                "key": regional.key,
+                "table_source": regional.source,
+                "shares": dict(regional.shares),
+                "matched_city": regional.matched_city,
+                "matched_km": regional.matched_km,
+                "population": regional.population,
+                "n_flows_in_file": n_in_file,
+                "n_flows_routed": len(out),
+            }
+        )
+
+    return LoadedODPairs(gdf=out, mode_info=mode_info)
+
+
+def _single_modes(mapping: ODColumnMapping, category: pd.Series) -> set[tuple[str, str]]:
+    """``(category, mode)`` pairs the single-mode default actually used."""
+    return {(str(c), mapping.mode_for(str(c))) for c in category.unique()}
+
+
+def _assign_draw(gdf: gpd.GeoDataFrame) -> np.ndarray:
+    """A uniform draw in ``[0, 1)`` per flow, from a stable hash of its identity.
+
+    ``pd.util.hash_pandas_object`` is deterministic for a fixed hash key (its
+    default), so a file assigns the same modes in every run and on every
+    machine — no seed to pin, and reordering the file changes nothing.
+    """
+    keys = gdf[["origin_id", "dest_id", "category"]].astype(str)
+    hashed = pd.util.hash_pandas_object(keys, index=False).to_numpy(dtype=np.uint64)
+    return (hashed >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+def _apply_mode_share(gdf: gpd.GeoDataFrame, resolved: ResolvedModeShare, class_cols: list[str]) -> gpd.GeoDataFrame:
+    """Give every flow its mode(s) from ``resolved`` (``split`` or ``assign``)."""
+    modes = [m for m, s in resolved.shares.items() if s > 0]
+    shares = np.array([resolved.shares[m] for m in modes], dtype=float)
+    if resolved.method == "assign":
+        cumulative = np.cumsum(shares / shares.sum())
+        cumulative[-1] = 1.0  # rounding must never leave a draw unassigned
+        picks = np.searchsorted(cumulative, _assign_draw(gdf), side="right")
+        out = gdf.copy()
+        out["mode"] = [modes[i] for i in picks]
+        return out
+
+    # split: one row per (flow, mode), flows kept in file order.
+    parts = []
+    for mode, share in zip(modes, shares, strict=True):
+        part = gdf.copy()
+        part["mode"] = mode
+        part["weight"] = part["weight"] * share
+        part["mode_share"] = share
+        for col in class_cols:
+            part[col] = part[col] * share
+        part["_flow"] = np.arange(len(gdf))
+        parts.append(part)
+    out = pd.concat(parts, ignore_index=True).sort_values("_flow", kind="stable")
+    out = out.drop(columns="_flow").reset_index(drop=True)
+    return gpd.GeoDataFrame(out, geometry="geometry", crs=gdf.crs)
+
+
+def od_has_mode_column(path: str | Path, mapping: ODColumnMapping) -> bool:
+    """Whether the OD file has the mapped mode column (reads the header only)."""
+    if mapping.mode is None:
+        return False
+    path = Path(path)
+    if path.suffix.lower() == ".csv":
+        return mapping.mode in pd.read_csv(path, nrows=0).columns
+    import pyogrio
+
+    return mapping.mode in list(pyogrio.read_info(path)["fields"])
 
 
 def origin_points(loaded: LoadedODPairs) -> gpd.GeoDataFrame:
@@ -307,4 +432,4 @@ def origin_points(loaded: LoadedODPairs) -> gpd.GeoDataFrame:
     return g.reset_index(drop=True)
 
 
-__all__ = ["LoadedODPairs", "load_od_pairs", "origin_points"]
+__all__ = ["LoadedODPairs", "load_od_pairs", "od_has_mode_column", "origin_points"]
