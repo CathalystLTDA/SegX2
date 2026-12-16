@@ -181,6 +181,51 @@ class PresetDemographics(TypedDict):
     attributes: list[PresetAttribute]
 
 
+class DefaultModeSplit(TypedDict):
+    """``od_columns.default_mode_split``: a documented mode split for OD files with no mode column."""
+
+    enabled: bool
+    region: str  # "auto" | "brazil" | a ModeSharesInfo region / band key
+    population: float  # 0 = derive from the demographics layer
+    method: Literal["split", "assign"]
+    shares: dict[str, float]  # explicit walk / transit / drive, sums to 1; {} = from the table
+    max_match_km: float
+
+
+class ModeShareEntry(TypedDict):
+    """One row of the default mode-share table (a region, or a Brazilian population band)."""
+
+    key: str
+    label: str
+    shares: dict[str, float]  # walk / transit / drive, sums to 1
+    n: int | None  # cities behind the mean; null for a published band
+    source: str  # a ModeSharesInfo.sources key
+    offered: bool
+    low_sample: bool
+    reason: str | None  # why it is not offered
+    population_min: int | None
+    population_max: int | None  # exclusive; null = open
+
+
+class ModeShareSource(TypedDict):
+    label: str
+    citation: str
+    measures: str
+
+
+class ModeSharesInfo(TypedDict):
+    """``describe.mode_shares``: the table ``default_mode_split`` draws on."""
+
+    modes: list[str]
+    regions: list[ModeShareEntry]
+    brazil_bands: list[ModeShareEntry]
+    sources: dict[str, ModeShareSource]
+    min_population: int
+    min_sample: int
+    low_sample: int
+    brazil_min_population: int
+
+
 class ODColumns(TypedDict):
     """``ODColumnMapping`` as JSON. A column field set to null = that column / strategy is not used."""
 
@@ -206,6 +251,7 @@ class ODColumns(TypedDict):
     default_mode_by_category: dict[str, str]
     fallback_mode: str
     default_weight: float
+    default_mode_split: DefaultModeSplit
 
 
 class InputPreset(TypedDict):
@@ -226,6 +272,7 @@ class DescribeResult(TypedDict):
     poi_presets: dict[str, PoiPreset]
     demographics_default: DemographicsDefault
     input_presets: dict[str, InputPreset]  # "ibge", "lodes"
+    mode_shares: ModeSharesInfo
     config_schema: dict[str, Any]  # Settings.model_json_schema()
     input_layers: dict[str, InputLayerInfo]
     invariants: list[str]
@@ -428,6 +475,10 @@ EXPORTED_TYPES: tuple[type, ...] = (
     InputLayerInfo,
     PresetAttribute,
     PresetDemographics,
+    DefaultModeSplit,
+    ModeShareEntry,
+    ModeShareSource,
+    ModeSharesInfo,
     ODColumns,
     InputPreset,
     DescribeResult,

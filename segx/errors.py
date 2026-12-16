@@ -135,8 +135,20 @@ class ConfigValueError(ConfigError, ValueError):
     code = "config.invalid_value"
 
 
+class ModeShareUnavailableError(ConfigError, ValueError):
+    """No documented default mode split exists for what the run asked for.
+
+    Raised for ``od_columns.default_mode_split`` when the region is unknown or
+    under-sampled, ``auto`` cannot place the study area, or a Brazilian band
+    needs a population that is not known. Never answered with a global average:
+    the host asks the user for a region or explicit shares instead.
+    """
+
+    code = "od.mode_share_unavailable"
+
+
 # --------------------------------------------------------------------------- #
-# Network                                                                      #
+# Network                                                                     #
 # --------------------------------------------------------------------------- #
 
 
@@ -286,6 +298,7 @@ __all__ = [
     "InputFileNotFoundError",
     "ModeNotAvailableError",
     "ModeNotRegisteredError",
+    "ModeShareUnavailableError",
     "NetworkError",
     "OSMExtractError",
     "OSMFetchError",

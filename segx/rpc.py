@@ -75,6 +75,7 @@ from typing import Any, TextIO
 # reports them as available — same registration side-effect the orchestrator uses.
 import segx.metrics.entropy  # noqa: E402,F401
 from segx.config import DEFAULT_POI_PRESETS, DemographicSchema, ODColumnMapping, Settings
+from segx.data.mode_shares import load_table as load_mode_share_table
 from segx.errors import OperationCancelled, SegXError
 from segx.io.demographics import class_columns_for
 from segx.io.inspect import inspect_layer, layer_preview, od_modes
@@ -320,6 +321,7 @@ def _describe() -> dict[str, Any]:
             ],
         },
         "input_presets": _input_presets(),
+        "mode_shares": load_mode_share_table().as_json(),
         "config_schema": Settings.model_json_schema(),
         "input_layers": {
             "boundary": {"required": True, "formats": ["gpkg", "shp", "geojson"]},

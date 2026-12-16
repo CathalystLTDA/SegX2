@@ -132,6 +132,48 @@ export interface PresetDemographics {
   attributes: PresetAttribute[];
 }
 
+/** ``od_columns.default_mode_split``: a documented mode split for OD files with no mode column. */
+export interface DefaultModeSplit {
+  enabled: boolean;
+  region: string;
+  population: number;
+  method: "split" | "assign";
+  shares: Record<string, number>;
+  max_match_km: number;
+}
+
+/** One row of the default mode-share table (a region, or a Brazilian population band). */
+export interface ModeShareEntry {
+  key: string;
+  label: string;
+  shares: Record<string, number>;
+  n: number | null;
+  source: string;
+  offered: boolean;
+  low_sample: boolean;
+  reason: string | null;
+  population_min: number | null;
+  population_max: number | null;
+}
+
+export interface ModeShareSource {
+  label: string;
+  citation: string;
+  measures: string;
+}
+
+/** ``describe.mode_shares``: the table ``default_mode_split`` draws on. */
+export interface ModeSharesInfo {
+  modes: string[];
+  regions: ModeShareEntry[];
+  brazil_bands: ModeShareEntry[];
+  sources: Record<string, ModeShareSource>;
+  min_population: number;
+  min_sample: number;
+  low_sample: number;
+  brazil_min_population: number;
+}
+
 /** ``ODColumnMapping`` as JSON. A column field set to null = that column / strategy is not used. */
 export interface ODColumns {
   origin_id: string | null;
@@ -156,6 +198,7 @@ export interface ODColumns {
   default_mode_by_category: Record<string, string>;
   fallback_mode: string;
   default_weight: number;
+  default_mode_split: DefaultModeSplit;
 }
 
 /** A starting point for the host's column mapping (one per data family). */
@@ -174,6 +217,7 @@ export interface DescribeResult {
   poi_presets: Record<string, PoiPreset>;
   demographics_default: DemographicsDefault;
   input_presets: Record<string, InputPreset>;
+  mode_shares: ModeSharesInfo;
   config_schema: Record<string, unknown>;
   input_layers: Record<string, InputLayerInfo>;
   invariants: string[];

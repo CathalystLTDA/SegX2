@@ -206,6 +206,51 @@ class DemographicSchema(BaseModel):
 # OD-pair column mapping                                                       #
 # --------------------------------------------------------------------------- #
 
+#: Graph modes a default mode split may name (mirrors ``segx.data.mode_shares.SPLIT_MODES``).
+_SPLIT_MODES = ("walk", "transit", "drive")
+
+
+class DefaultModeSplitConfig(BaseModel):
+    """A documented mode split for OD files that carry no mode column.
+
+    Off by default: with ``enabled = false`` a flow without a mode keeps routing
+    on ``default_mode_by_category`` / ``fallback_mode`` exactly as before. On,
+    each such flow is distributed over walk / transit / drive with the shares of
+    :mod:`segx.data.mode_shares` (ModalShare by region; ANTP bands in Brazil),
+    and the run is stamped with ``od_mode_source`` (invariant #7).
+    """
+
+    enabled: bool = False
+    #: ``"auto"`` (nearest ModalShare city to the study area), ``"brazil"`` (ANTP
+    #: band by ``population``), or a key of the table (``describe.mode_shares``).
+    region: str = "auto"
+    #: Study-area population for the Brazilian bands; 0 = derive it from the
+    #: demographics layer.
+    population: float = Field(default=0.0, ge=0.0)
+    #: ``split``: one row per mode with ``weight × share`` (mass-conserving,
+    #: no randomness, ~3× the routing). ``assign``: one mode per flow by a
+    #: stable hash against the cumulative shares (cheap preview).
+    method: Literal["split", "assign"] = "split"
+    #: Explicit shares (walk / transit / drive), summing to 1. Wins over region.
+    shares: dict[str, float] = Field(default_factory=dict)
+    #: ``auto`` gives up past this distance to the nearest ModalShare city.
+    max_match_km: float = Field(default=300.0, gt=0.0)
+
+    @field_validator("shares")
+    @classmethod
+    def _check_shares(cls, v: dict[str, float]) -> dict[str, float]:
+        if not v:
+            return v
+        unknown = sorted(set(v) - set(_SPLIT_MODES))
+        if unknown:
+            raise ValueError(f"default_mode_split.shares: unknown mode(s) {unknown}; use {list(_SPLIT_MODES)}")
+        if any(s < 0 for s in v.values()):
+            raise ValueError("default_mode_split.shares must be >= 0")
+        total = sum(v.values())
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(f"default_mode_split.shares must sum to 1 (got {total:.6f})")
+        return v
+
 
 class ODColumnMapping(BaseModel):
     """Declares which columns in the user's OD file mean what.
@@ -267,6 +312,9 @@ class ODColumnMapping(BaseModel):
     default_mode_by_category: dict[str, str] = Field(default_factory=lambda: {"commute": "car"})
     fallback_mode: str = "walk"
     default_weight: float = 1.0
+    #: Used instead of the two fields above when the file has no mode column and
+    #: this is enabled (task M; applied by the OD loader from M2 on).
+    default_mode_split: DefaultModeSplitConfig = Field(default_factory=DefaultModeSplitConfig)
 
     def mode_for(self, category: str) -> str:
         return self.default_mode_by_category.get(category, self.fallback_mode)
