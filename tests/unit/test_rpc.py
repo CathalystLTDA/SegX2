@@ -137,6 +137,7 @@ def test_preview_caps_features_and_returns_wgs84_geojson(tmp_path):
     assert preview["geometry_type"] == "POINT"
     assert preview["total_features"] == 10
     assert len(preview["features"]) == 4
+    assert preview["sampled"] is True
     feature = preview["features"][0]
     assert feature["type"] == "Feature"
     assert feature["geometry"]["type"] == "Point"
@@ -155,7 +156,80 @@ def test_preview_properties_are_json_safe(tmp_path):
 
 def test_preview_csv_has_no_features(tmp_path):
     preview = layer_preview(_csv(tmp_path))
-    assert preview == {"geometry_type": "TABLE", "total_features": 2, "features": []}
+    assert preview == {"geometry_type": "TABLE", "total_features": 2, "features": [], "sampled": False}
+
+
+def test_preview_small_layer_is_whole_and_not_sampled(tmp_path):
+    preview = layer_preview(_points_gpkg(tmp_path, n=10), max_features=10)
+    assert len(preview["features"]) == 10
+    assert preview["sampled"] is False
+
+
+def test_preview_sample_spreads_over_the_whole_layer(tmp_path):
+    # A file sorted by place: the first rows alone would show only its west end.
+    preview = layer_preview(_points_gpkg(tmp_path, n=200), max_features=20)
+    xs = [f["geometry"]["coordinates"][0] for f in preview["features"]]
+    full = layer_preview(_points_gpkg(tmp_path, n=200), max_features=200)
+    all_xs = [f["geometry"]["coordinates"][0] for f in full["features"]]
+    span = max(all_xs) - min(all_xs)
+    assert len(xs) == 20
+    assert max(xs) - min(xs) > 0.7 * span  # not the first 20 rows (≈ 10 % of the span)
+    # Seeded: the same file previews the same sample.
+    assert layer_preview(_points_gpkg(tmp_path, n=200), max_features=20)["features"] == preview["features"]
+
+
+def _od_csv_lonlat(tmp_path):
+    path = tmp_path / "od_lonlat.csv"
+    path.write_text(
+        "o_lon,o_lat,d_lon,d_lat,w\n-51.20,-30.03,-51.18,-30.05,1\n-51.21,-30.04,x,-30.06,2\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_preview_od_table_draws_flows_as_lines(tmp_path):
+    endpoints = {
+        "origin": {"method": "lonlat", "lon": "o_lon", "lat": "o_lat"},
+        "dest": {"method": "lonlat", "lon": "d_lon", "lat": "d_lat"},
+    }
+    preview = layer_preview(_od_csv_lonlat(tmp_path), endpoints=endpoints)
+    assert preview["geometry_type"] == "LINE"
+    assert preview["total_features"] == 2
+    # The second row's destination is not a number: that flow is left out.
+    assert len(preview["features"]) == 1
+    coords = [list(c) for c in preview["features"][0]["geometry"]["coordinates"]]
+    assert coords == [[-51.20, -30.03], [-51.18, -30.05]]
+
+
+def test_preview_od_idref_places_ends_on_the_demographics_polygons(tmp_path):
+    census = _polygons_gpkg(tmp_path)
+    gpd.read_file(census).assign(cell=["a", "b", "c"]).to_file(census, driver="GPKG")
+    od = tmp_path / "od_ref.csv"
+    od.write_text("o,d\na,c\nb,zzz\n", encoding="utf-8")
+    endpoints = {
+        "origin": {"method": "idref", "column": "o"},
+        "dest": {"method": "idref", "column": "d"},
+        "ref_path": str(census),
+        "ref_id_column": "cell",
+    }
+    preview = layer_preview(od, endpoints=endpoints)
+    assert preview["geometry_type"] == "LINE"
+    assert len(preview["features"]) == 1  # "zzz" matches no polygon
+    (o, d) = preview["features"][0]["geometry"]["coordinates"]
+    assert o[0] < d[0]  # cell a is west of cell c
+
+
+def test_preview_od_origin_only_gives_points(tmp_path):
+    preview = layer_preview(
+        _od_csv_lonlat(tmp_path), endpoints={"origin": {"method": "lonlat", "lon": "o_lon", "lat": "o_lat"}}
+    )
+    assert preview["geometry_type"] == "POINT"
+    assert len(preview["features"]) == 2
+
+
+def test_preview_od_unknown_column_is_an_input_error(tmp_path):
+    with pytest.raises(InputError):
+        layer_preview(_od_csv_lonlat(tmp_path), endpoints={"origin": {"method": "wkt", "column": "nope"}})
 
 
 # --------------------------------------------------------------------------- #

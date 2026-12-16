@@ -40,7 +40,8 @@ Methods:
                       terminal error with ``code == "cancelled"``.
 * ``inspect_layer``  — header facts for one input file (``path``): CRS, feature
                       count, geometry kind, WGS84 bbox, driver. Sync, display-only.
-* ``get_layer_preview`` — the first ``max_features`` (default 1000) features of
+* ``get_layer_preview`` — up to ``max_features`` (default 1000; a spread sample
+  past that; with ``endpoints``, OD flows drawn from the column mapping) features of
                       ``path`` as simplified WGS84 GeoJSON for the Setup map.
                       Sync, display-only (see :mod:`segx.io.inspect`).
 * ``od_modes``      — counts of each value of an OD file's ``mode_column`` and
@@ -623,7 +624,12 @@ def serve() -> None:
                 ),
             )
         elif method == "get_layer_preview":
-            _reply_sync(msg_id, lambda p=params: layer_preview(p["path"], int(p.get("max_features", 1000))))
+            _reply_sync(
+                msg_id,
+                lambda p=params: layer_preview(
+                    p["path"], int(p.get("max_features", 1000)), endpoints=p.get("endpoints")
+                ),
+            )
         elif method == "cancel":
             target = params.get("runId")
             event = runs.get(target)

@@ -384,9 +384,26 @@ export interface InspectLayerResult {
   snapshot_date?: string | null;
 }
 
+/** Where one OD endpoint comes from, as in the column mapping. */
+export interface PreviewEndpoint {
+  method: "lonlat" | "wkt" | "idref" | "geometry";
+  lon?: string;
+  lat?: string;
+  column?: string;
+}
+
+/** The OD mapping a preview draws flows from; ``ref_*`` resolve ``idref`` endpoints. */
+export interface PreviewEndpoints {
+  origin: PreviewEndpoint;
+  dest?: PreviewEndpoint | null;
+  ref_path?: string;
+  ref_id_column?: string;
+}
+
 export interface LayerPreviewParams {
   path: string;
   max_features?: number;
+  endpoints?: PreviewEndpoints;
 }
 
 /** One GeoJSON feature in WGS84, simplified, with a few scalar properties. */
@@ -396,11 +413,12 @@ export interface PreviewFeature {
   properties: Record<string, string | number | null>;
 }
 
-/** Display-only sample of a layer: the first ``max_features`` features. */
+/** Display-only view of a layer: every feature, or a sample spread over the whole layer. */
 export interface LayerPreviewResult {
   geometry_type: "POINT" | "LINE" | "POLYGON" | "TABLE";
   total_features: number;
   features: PreviewFeature[];
+  sampled: boolean;
 }
 
 export interface ODModesParams {

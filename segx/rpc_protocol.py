@@ -492,9 +492,34 @@ class InspectLayerResult(TypedDict):
     snapshot_date: NotRequired[str | None]
 
 
+class PreviewEndpoint(TypedDict):
+    """Where one OD endpoint comes from, as in the column mapping.
+
+    ``lonlat``: ``lon`` + ``lat`` columns (WGS84); ``wkt``: a WKT ``column``;
+    ``idref``: a ``column`` of ids of the demographics polygons; ``geometry``:
+    the OD file's own geometry.
+    """
+
+    method: Literal["lonlat", "wkt", "idref", "geometry"]
+    lon: NotRequired[str]
+    lat: NotRequired[str]
+    column: NotRequired[str]
+
+
+class PreviewEndpoints(TypedDict):
+    """The OD mapping a preview draws flows from; ``ref_*`` resolve ``idref`` endpoints."""
+
+    origin: PreviewEndpoint
+    dest: NotRequired[PreviewEndpoint | None]
+    ref_path: NotRequired[str]
+    ref_id_column: NotRequired[str]
+
+
 class LayerPreviewParams(TypedDict):
     path: str
     max_features: NotRequired[int]
+    # OD pairs only: draw a sample of flows (origin → dest lines, or origin points).
+    endpoints: NotRequired[PreviewEndpoints]
 
 
 class PreviewFeature(TypedDict):
@@ -506,11 +531,13 @@ class PreviewFeature(TypedDict):
 
 
 class LayerPreviewResult(TypedDict):
-    """Display-only sample of a layer: the first ``max_features`` features."""
+    """Display-only view of a layer: every feature, or a sample spread over the whole layer."""
 
     geometry_type: GeometryKind
     total_features: int
     features: list[PreviewFeature]
+    # True when ``features`` is a sample (the layer has more than ``max_features``).
+    sampled: bool
 
 
 class ODModesParams(TypedDict):
@@ -592,6 +619,8 @@ EXPORTED_TYPES: tuple[type, ...] = (
     InspectLayerParams,
     ColumnInfo,
     InspectLayerResult,
+    PreviewEndpoint,
+    PreviewEndpoints,
     LayerPreviewParams,
     PreviewFeature,
     LayerPreviewResult,

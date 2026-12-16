@@ -7,8 +7,11 @@ methods, so the desktop app needs no GDAL of its own:
   WGS84 bbox, driver) from :func:`pyogrio.read_info`, plus the attribute
   columns with their value type and a few sample values, so the app can ask
   the user which column means what; no geometry is loaded.
-* :func:`layer_preview` — the first ``max_features`` features as lightweight
-  WGS84 GeoJSON for drawing a preview map.
+* :func:`layer_preview` — up to ``max_features`` features as lightweight WGS84
+  GeoJSON for drawing a preview map: all of them when the layer is that small,
+  else a sample spread over the whole layer (seeded, so it is stable). Given
+  the OD column mapping (``endpoints``), a table of OD pairs is drawn too: a
+  sample of flows as origin → destination lines (or origin points).
 
 An OSM extract (``.osm.pbf``) is answered from its header alone — its coverage
 box and snapshot date — since reading its features means reading the file.
@@ -43,6 +46,12 @@ _SIMPLIFY_FRACTION = 1 / 2000
 
 #: Sample values reported per column, so the app can show what a column holds.
 _COLUMN_SAMPLE = 3
+
+#: Preview coordinates are snapped to this grid (degrees, ≈ 1 m): halves the reply, invisible on a map.
+_PREVIEW_GRID_DEG = 1e-5
+
+#: Seed of the preview sample — the same file always previews the same features.
+_SAMPLE_SEED = 0
 
 #: CSV rows read to infer column types (pandas infers from what it reads).
 _CSV_TYPE_ROWS = 200
@@ -242,19 +251,201 @@ def _scalar(value: Any) -> str | float | None:
     return str(value)
 
 
-def layer_preview(path: str | Path, max_features: int = 1000) -> dict[str, Any]:
-    """The first ``max_features`` features of a layer as simplified WGS84 GeoJSON."""
+def _sample_fids(path: str | Path, total: int, n: int) -> list[int]:
+    """``n`` feature ids spread over the layer (seeded), in file order."""
+    import numpy as np
+
+    fids = pyogrio.read_dataframe(path, read_geometry=False, columns=[], fid_as_index=True).index.to_numpy()
+    rng = np.random.default_rng(_SAMPLE_SEED)
+    return sorted(int(f) for f in rng.choice(fids, size=min(n, len(fids)), replace=False))
+
+
+def _features(geoms: Any, rows: Any, columns: list[str]) -> list[dict[str, Any]]:
+    import shapely
+
+    geoms = shapely.set_precision(geoms.to_numpy(), _PREVIEW_GRID_DEG)
+    out = []
+    for geom, (_, row) in zip(geoms, rows.iterrows(), strict=True):
+        out.append(
+            {
+                "type": "Feature",
+                "geometry": geom.__geo_interface__,
+                "properties": {str(c): _scalar(row[c]) for c in columns},
+            }
+        )
+    return out
+
+
+def layer_preview(
+    path: str | Path,
+    max_features: int = 1000,
+    endpoints: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Up to ``max_features`` features of a layer as simplified WGS84 GeoJSON.
+
+    A layer with more features than that is *sampled* across the whole file
+    (``sampled: true``) rather than cut at its first rows, which for a file
+    sorted by place would show only part of the area. ``endpoints`` (the OD
+    column mapping) draws a table of OD pairs — see :func:`_preview_od`.
+    """
     if _is_osm_extract(path):
-        return _preview_osm_extract(path)
+        return {**_preview_osm_extract(path), "sampled": False}
+    if endpoints:
+        return _preview_od(path, endpoints, max_features)
     info = _info(path)
     kind = _geometry_kind(info.get("geometry_type"))
+    total = int(info["features"])
     result: dict[str, Any] = {
         "geometry_type": kind,
-        "total_features": int(info["features"]),
+        "total_features": total,
         "features": [],
+        "sampled": False,
     }
     if kind == "TABLE" or max_features <= 0:
         return result
+
+    try:
+        if total > max_features:
+            gdf = pyogrio.read_dataframe(path, fids=_sample_fids(path, total, max_features))
+            result["sampled"] = True
+        else:
+            gdf = pyogrio.read_dataframe(path)
+    except (DataSourceError, DataLayerError) as exc:
+        raise InputError(f"cannot read layer: {path}: {exc}", details={"path": str(path)}) from exc
+    gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
+    if gdf.empty:
+        return result
+    if gdf.crs is None:
+        gdf = gdf.set_crs(_DISPLAY_CRS)
+    gdf = gdf.to_crs(_DISPLAY_CRS)
+
+    geoms = gdf.geometry
+    if kind != "POINT":
+        minx, miny, maxx, maxy = geoms.total_bounds
+        tolerance = max(maxx - minx, maxy - miny) * _SIMPLIFY_FRACTION
+        if tolerance > 0:
+            geoms = geoms.simplify(tolerance, preserve_topology=True)
+
+    columns = [c for c in gdf.columns if c != gdf.geometry.name][:_MAX_PREVIEW_PROPERTIES]
+    result["features"] = _features(geoms, gdf, columns)
+    return result
+
+
+def _endpoint_points(
+    df: Any, spec: dict[str, Any], side: str, ref: dict[str, Any] | None
+) -> Any:
+    """WGS84 points of one OD endpoint, built the way the OD loader builds them.
+
+    ``spec`` is ``{"method": "lonlat", "lon", "lat"}``, ``{"method": "wkt",
+    "column"}``, ``{"method": "idref", "column"}`` (the id of a polygon in the
+    ``ref_path`` layer, placed on its representative point) or
+    ``{"method": "geometry"}`` (the file's own geometry). A value that cannot be
+    placed gives a missing point; the flow is then left out of the preview.
+    """
+    import geopandas as gpd
+    import pandas as pd
+    from shapely import wkt as shp_wkt
+
+    from segx.io._geometry import representative_points
+
+    def need(col: Any) -> str:
+        if not isinstance(col, str) or col not in df.columns:
+            raise InputError(
+                f"{side} column {col!r} not in the OD file",
+                details={"side": side, "column": col},
+            )
+        return col
+
+    method = spec.get("method")
+    if method == "geometry":
+        if not isinstance(df, gpd.GeoDataFrame):
+            raise InputError(f"{side} given by geometry, but the OD file has none", details={"side": side})
+        geoms = df.geometry if df.crs is not None else df.geometry.set_crs(_DISPLAY_CRS)
+        return representative_points(geoms.to_crs(_DISPLAY_CRS))
+    if method == "lonlat":
+        lon = pd.to_numeric(df[need(spec.get("lon"))], errors="coerce")
+        lat = pd.to_numeric(df[need(spec.get("lat"))], errors="coerce")
+        return gpd.GeoSeries(gpd.points_from_xy(lon, lat), index=df.index, crs=_DISPLAY_CRS)
+    if method == "wkt":
+        def parse(v: Any) -> Any:
+            try:
+                return shp_wkt.loads(v) if isinstance(v, str) else None
+            except Exception:  # noqa: BLE001 — a bad WKT is one missing flow in a preview
+                return None
+
+        return gpd.GeoSeries(df[need(spec.get("column"))].map(parse), index=df.index, crs=_DISPLAY_CRS)
+    if method == "idref":
+        col = need(spec.get("column"))
+        if ref is None:
+            raise InputError(
+                f"{side} given by id reference, but no demographics layer to resolve it",
+                details={"side": side},
+            )
+        return gpd.GeoSeries(df[col].astype(str).map(ref), index=df.index, crs=_DISPLAY_CRS)
+    raise InputError(f"unknown {side} method {method!r}", details={"side": side, "method": method})
+
+
+def _preview_od(path: str | Path, endpoints: dict[str, Any], max_features: int) -> dict[str, Any]:
+    """A sample of OD flows: origin → destination lines, or origin points.
+
+    ``endpoints`` = ``{"origin": spec, "dest": spec | None, "ref_path": str,
+    "ref_id_column": str}`` (see :func:`_endpoint_points`); ``ref_*`` name the
+    demographics layer and its id column, for id-reference endpoints.
+    """
+    import pandas as pd
+    from shapely.geometry import LineString
+
+    from segx.io._geometry import representative_points
+
+    path = Path(path)
+    if not path.exists():
+        raise InputFileNotFoundError(f"OD pairs file not found: {path}", details={"path": str(path)})
+    try:
+        df: Any = pd.read_csv(path, dtype=str) if path.suffix.lower() == ".csv" else pyogrio.read_dataframe(path)
+    except (ValueError, DataSourceError, DataLayerError) as exc:
+        raise InputError(f"cannot read OD file: {path}: {exc}", details={"path": str(path)}) from exc
+    total = len(df)
+    sampled = total > max_features > 0
+    if sampled:
+        df = df.sample(n=max_features, random_state=_SAMPLE_SEED).sort_index()
+
+    ref = None
+    specs = [endpoints.get("origin") or {}, endpoints.get("dest") or {}]
+    if any(sp.get("method") == "idref" for sp in specs) and endpoints.get("ref_path"):
+        id_col = endpoints.get("ref_id_column")
+        layer = pyogrio.read_dataframe(endpoints["ref_path"], columns=[id_col] if id_col else None)
+        if not isinstance(id_col, str) or id_col not in layer.columns:
+            raise InputError(f"id column {id_col!r} not in the demographics layer", details={"column": id_col})
+        if layer.crs is None:
+            layer = layer.set_crs(_DISPLAY_CRS)
+        pts = representative_points(layer.geometry.to_crs(_DISPLAY_CRS))
+        ref = dict(zip(layer[id_col].astype(str), pts, strict=True))
+
+    origin = _endpoint_points(df, specs[0], "origin", ref)
+    dest = _endpoint_points(df, specs[1], "dest", ref) if specs[1].get("method") else None
+
+    def ok(p: Any) -> bool:
+        return p is not None and not p.is_empty and math.isfinite(p.x) and math.isfinite(p.y)
+
+    features = []
+    for i in range(len(df)):
+        o = origin.iloc[i]
+        if not ok(o):
+            continue
+        if dest is None:
+            geom = type(o)(round(o.x, 5), round(o.y, 5))
+        else:
+            d = dest.iloc[i]
+            if not ok(d):
+                continue
+            geom = LineString([(round(o.x, 5), round(o.y, 5)), (round(d.x, 5), round(d.y, 5))])
+        features.append({"type": "Feature", "geometry": geom.__geo_interface__, "properties": {}})
+    return {
+        "geometry_type": "LINE" if dest is not None else "POINT",
+        "total_features": total,
+        "features": features,
+        "sampled": sampled,
+    }
 
     try:
         gdf = pyogrio.read_dataframe(path, max_features=max_features)
