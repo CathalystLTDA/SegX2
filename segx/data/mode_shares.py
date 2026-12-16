@@ -383,16 +383,55 @@ def resolve_mode_share(
             f"the nearest ModalShare city ({city['City']}, {city['Country']}) has no region in the table",
             details={"region": "auto", "nearest_city": str(city["City"])},
         )
-    entry = _entry(str(key), pop, table)
+    matched = f"{city['City']}, {city['Country']}"
+    try:
+        entry = _entry(str(key), pop, table)
+    except ModeShareUnavailableError as exc:
+        # say where `auto` landed, so a host can show "Brazil (Porto Alegre): band set at run time"
+        exc.details.update({"matched_city": matched, "matched_km": round(km, 1)})
+        raise
     return ResolvedModeShare(
         key=entry.key,
         shares=dict(entry.shares),
         source=entry.source,
         method=config.method,
-        matched_city=f"{city['City']}, {city['Country']}",
+        matched_city=matched,
         matched_km=round(km, 1),
         population=pop if entry.source == SOURCE_ANTP else None,
     )
+
+
+def preview_mode_share(
+    config: dict[str, Any],
+    *,
+    centroid: tuple[float, float] | list[float] | None = None,
+    population: float | None = None,
+) -> dict[str, Any]:
+    """What a ``default_mode_split`` config resolves to, for the host's Setup screen.
+
+    ``config`` is the ``od_columns.default_mode_split`` JSON; ``centroid`` the
+    study area's (lon, lat) in WGS84 if the host knows it. Raises the same typed
+    :class:`~segx.errors.ModeShareUnavailableError` a run would.
+    """
+    from segx.config import DefaultModeSplitConfig
+
+    cfg = DefaultModeSplitConfig.model_validate({**config, "enabled": True})
+    where = (float(centroid[0]), float(centroid[1])) if centroid is not None else None
+    resolved = resolve_mode_share(cfg, centroid_wgs84=where, population=population)
+    table = load_table()
+    entry = table.regions.get(resolved.key) or next((b for b in table.brazil_bands if b.key == resolved.key), None)
+    return {
+        "key": resolved.key,
+        "label": entry.label if entry is not None else "explicit shares",
+        "shares": dict(resolved.shares),
+        "source": resolved.source,
+        "method": resolved.method,
+        "matched_city": resolved.matched_city,
+        "matched_km": resolved.matched_km,
+        "population": resolved.population,
+        "od_mode_source": resolved.od_mode_source,
+        "low_sample": bool(entry.low_sample) if entry is not None else False,
+    }
 
 
 def _normalised_dict(shares: dict[str, float]) -> dict[str, float]:
@@ -415,6 +454,7 @@ __all__ = [
     "brazil_band",
     "load_table",
     "nearest_city",
+    "preview_mode_share",
     "read_cities",
     "resolve_mode_share",
 ]

@@ -46,6 +46,9 @@ Methods:
 * ``od_modes``      — counts of each value of an OD file's ``mode_column`` and
                       the graph each routes on (``bus`` → ``transit``), so the
                       host can enable transit / build the right networks. Sync.
+* ``mode_share_preview`` — what an ``od_columns.default_mode_split`` config
+                      resolves to for the study area (region, shares, matched
+                      city), so Setup shows the split a run will use. Sync.
 * ``ping`` / ``shutdown`` — liveness / clean stop.
 
 Run:  ``uv run python -m segx.rpc``  (dev)  /  the frozen binary  (prod).
@@ -76,6 +79,7 @@ from typing import Any, TextIO
 import segx.metrics.entropy  # noqa: E402,F401
 from segx.config import DEFAULT_POI_PRESETS, DemographicSchema, ODColumnMapping, Settings
 from segx.data.mode_shares import load_table as load_mode_share_table
+from segx.data.mode_shares import preview_mode_share
 from segx.errors import OperationCancelled, SegXError
 from segx.io.demographics import class_columns_for
 from segx.io.inspect import inspect_layer, layer_preview, od_modes
@@ -601,6 +605,13 @@ def serve() -> None:
             _reply_sync(msg_id, lambda p=params: inspect_layer(p["path"]))
         elif method == "od_modes":
             _reply_sync(msg_id, lambda p=params: od_modes(p["path"], p["mode_column"]))
+        elif method == "mode_share_preview":
+            _reply_sync(
+                msg_id,
+                lambda p=params: preview_mode_share(
+                    p["config"], centroid=p.get("centroid"), population=p.get("population")
+                ),
+            )
         elif method == "get_layer_preview":
             _reply_sync(msg_id, lambda p=params: layer_preview(p["path"], int(p.get("max_features", 1000))))
         elif method == "cancel":

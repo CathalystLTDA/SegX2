@@ -6,12 +6,12 @@
 
 
 export type CorrelationId = string | number | null;
-export type Method = "describe" | "run_pipeline" | "cancel" | "inspect_layer" | "get_layer_preview" | "od_modes" | "ping" | "shutdown";
+export type Method = "describe" | "run_pipeline" | "cancel" | "inspect_layer" | "get_layer_preview" | "od_modes" | "mode_share_preview" | "ping" | "shutdown";
 
 /** One request line, host → engine. */
 export interface Request {
   id?: string | number | null;
-  method: "describe" | "run_pipeline" | "cancel" | "inspect_layer" | "get_layer_preview" | "od_modes" | "ping" | "shutdown";
+  method: "describe" | "run_pipeline" | "cancel" | "inspect_layer" | "get_layer_preview" | "od_modes" | "mode_share_preview" | "ping" | "shutdown";
   params?: Record<string, unknown>;
 }
 
@@ -359,4 +359,25 @@ export interface ODModesResult {
   counts: Record<string, number>;
   graph_modes: Record<string, string>;
   missing: number;
+}
+
+/** Params of ``mode_share_preview``: a ``default_mode_split`` and what is known of the study area. */
+export interface ModeSharePreviewParams {
+  config: DefaultModeSplit;
+  centroid?: number[] | null;
+  population?: number | null;
+}
+
+/** What a ``default_mode_split`` resolves to — the split a run will use. */
+export interface ModeSharePreviewResult {
+  key: string;
+  label: string;
+  shares: Record<string, number>;
+  source: string;
+  method: "split" | "assign";
+  matched_city: string | null;
+  matched_km: number | null;
+  population: number | null;
+  od_mode_source: string;
+  low_sample: boolean;
 }

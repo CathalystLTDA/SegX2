@@ -32,7 +32,15 @@ CorrelationId = str | int | None
 
 #: The methods the sidecar accepts.
 Method = Literal[
-    "describe", "run_pipeline", "cancel", "inspect_layer", "get_layer_preview", "od_modes", "ping", "shutdown"
+    "describe",
+    "run_pipeline",
+    "cancel",
+    "inspect_layer",
+    "get_layer_preview",
+    "od_modes",
+    "mode_share_preview",
+    "ping",
+    "shutdown",
 ]
 
 
@@ -456,6 +464,29 @@ class ODModesResult(TypedDict):
     missing: int  # rows with no mode value
 
 
+class ModeSharePreviewParams(TypedDict):
+    """Params of ``mode_share_preview``: a ``default_mode_split`` and what is known of the study area."""
+
+    config: DefaultModeSplit
+    centroid: NotRequired[list[float] | None]  # [lon, lat] WGS84; needed for region "auto"
+    population: NotRequired[float | None]  # for the Brazilian bands when config.population is 0
+
+
+class ModeSharePreviewResult(TypedDict):
+    """What a ``default_mode_split`` resolves to — the split a run will use."""
+
+    key: str  # table key, or "override"
+    label: str
+    shares: dict[str, float]  # walk / transit / drive actually used (share > 0 only for overrides)
+    source: str  # a ModeSharesInfo.sources key, or "override"
+    method: Literal["split", "assign"]
+    matched_city: str | None  # the ModalShare city "auto" matched
+    matched_km: float | None
+    population: float | None  # the population that picked a Brazilian band
+    od_mode_source: str  # the provenance stamp the run will carry
+    low_sample: bool
+
+
 #: Emission order for codegen (leaf types before the aggregates that use them).
 EXPORTED_TYPES: tuple[type, ...] = (
     Request,
@@ -499,4 +530,6 @@ EXPORTED_TYPES: tuple[type, ...] = (
     LayerPreviewResult,
     ODModesParams,
     ODModesResult,
+    ModeSharePreviewParams,
+    ModeSharePreviewResult,
 )

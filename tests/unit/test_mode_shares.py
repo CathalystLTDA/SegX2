@@ -186,3 +186,42 @@ def test_describe_exposes_the_table():
     assert set(info["sources"]) == {ms.SOURCE_MODALSHARE, ms.SOURCE_ANTP}
     for preset in rpc._describe()["input_presets"].values():
         assert preset["od_columns"]["default_mode_split"]["enabled"] is False
+
+
+# --------------------------------------------------------------------------- #
+# mode_share_preview (M3: what Setup shows)                                   #
+# --------------------------------------------------------------------------- #
+
+
+def test_preview_resolves_auto_for_porto_alegre():
+    got = ms.preview_mode_share({"region": "auto"}, centroid=list(PORTO_ALEGRE), population=1_332_000)
+    assert got["key"] == "brazil:>1M"
+    assert got["label"].startswith("Brazil")
+    assert got["matched_city"] == "Porto Alegre, Brazil"
+    assert got["od_mode_source"] == "regional_default:brazil:>1M@antp-simob-2018"
+    assert got["low_sample"] is False
+
+
+def test_preview_flags_low_sample_regions():
+    low = next(e for e in ms.load_table().regions.values() if e.low_sample)
+    assert ms.preview_mode_share({"region": low.key})["low_sample"] is True
+
+
+def test_preview_auto_brazil_without_population_names_the_matched_city():
+    with pytest.raises(ModeShareUnavailableError) as exc:
+        ms.preview_mode_share({"region": "auto"}, centroid=list(PORTO_ALEGRE))
+    assert exc.value.details["region"] == "brazil"
+    assert exc.value.details["matched_city"] == "Porto Alegre, Brazil"
+
+
+def test_serve_mode_share_preview(monkeypatch):
+    from tests.unit.test_rpc import _serve
+
+    replies = _serve(
+        monkeypatch,
+        {"id": 1, "method": "mode_share_preview", "params": {"config": {"region": "europe"}}},
+        {"id": 2, "method": "mode_share_preview", "params": {"config": {"region": "atlantis"}}},
+    )
+    ok, err = replies[1], replies[2]
+    assert ok["ok"] is True and ok["result"]["key"] == "europe"
+    assert err["ok"] is False and err["error"]["code"] == "od.mode_share_unavailable"
