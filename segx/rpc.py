@@ -341,6 +341,9 @@ def _describe() -> dict[str, Any]:
             # A local OSM extract: when given, the app sends it as network.osm_pbf_url and
             # streets + POIs are read from it instead of Overpass.
             "osm_extract": {"required": False, "formats": ["pbf"]},
+            # Task E: a polygon (e.g. a metropolitan region) the network reaches out to.
+            # When given, the app sends it as network.extent.polygon_path with mode "polygon".
+            "network_extent": {"required": False, "formats": ["gpkg", "shp", "geojson"]},
         },
         "invariants": [
             "one enforced working CRS (UTM of the boundary); nothing downstream touches lat/lon",
