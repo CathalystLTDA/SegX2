@@ -8,6 +8,7 @@ box (needed for OSM fetches and the cache key — ``network/cache.py``).
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,6 +18,9 @@ from shapely.geometry.base import BaseGeometry
 
 from segx.errors import EmptyInputError, InputFileNotFoundError, NetworkExtentError
 from segx.io._crs import resolve_working_crs
+from segx.io._geometry import valid_polygonal
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:  # pragma: no cover
     from segx.config import Settings
@@ -80,13 +84,14 @@ def load_boundary(path: str | Path, settings: Settings) -> LoadedBoundary:
     if raw.crs is None:
         # explicit assumption rather than silent guess — see _crs.reproject_to
         raw = raw.set_crs(settings.crs.geographic_crs)
+    raw = _repaired(raw, path)
 
     wgs = raw.to_crs(settings.crs.geographic_crs)
     centroid = wgs.union_all().centroid
     working_crs = resolve_working_crs((centroid.x, centroid.y), settings)
 
     projected = raw.to_crs(working_crs)
-    geometry = projected.union_all()
+    geometry = valid_polygonal(projected.union_all())
     minx, miny, maxx, maxy = wgs.total_bounds
     study = LoadedBoundary(
         geometry=geometry,
@@ -94,6 +99,21 @@ def load_boundary(path: str | Path, settings: Settings) -> LoadedBoundary:
         bbox_wgs84=(float(minx), float(miny), float(maxx), float(maxy)),
     )
     return with_network_extent(study, settings)
+
+
+def _repaired(raw: gpd.GeoDataFrame, path: Path) -> gpd.GeoDataFrame:
+    """*raw* with invalid polygons repaired (see :func:`valid_polygonal`), saying so in the log."""
+    invalid = ~raw.geometry.is_valid
+    if not invalid.any():
+        return raw
+    log.warning(
+        "%s: %d invalid polygon(s) (e.g. a self-intersection) repaired before use",
+        path.name,
+        int(invalid.sum()),
+    )
+    out = raw.copy()
+    out.loc[invalid, out.geometry.name] = out.geometry[invalid].map(valid_polygonal)
+    return out
 
 
 def _bbox_wgs84_of(geometry: BaseGeometry, crs: str, settings: Settings) -> tuple[float, float, float, float]:
@@ -137,7 +157,8 @@ def with_network_extent(boundary: LoadedBoundary, settings: Settings) -> LoadedB
         raise NetworkExtentError(f"network extent polygon has no features: {path}", details={"path": str(path)})
     if raw.crs is None:
         raw = raw.set_crs(settings.crs.geographic_crs)
-    polygon = raw.to_crs(boundary.crs).union_all()
+    raw = _repaired(raw, path)
+    polygon = valid_polygonal(raw.to_crs(boundary.crs).union_all())
     if polygon.is_empty or polygon.area <= 0:
         raise NetworkExtentError(f"network extent polygon has no area: {path}", details={"path": str(path)})
     outside = boundary.geometry.difference(polygon.buffer(CONTAINMENT_TOLERANCE_M))

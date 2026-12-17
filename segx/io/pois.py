@@ -46,6 +46,7 @@ import geopandas as gpd
 import pandas as pd
 
 from segx.errors import ConfigValueError, OSMFetchError, POIFetchError
+from segx.io._geometry import valid_polygonal
 from segx.network.retry import with_overpass_retries
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -204,6 +205,16 @@ def _overpass_remarks(ox):
         http._parse_response = original
 
 
+def _wgs_area(boundary: LoadedBoundary, settings: Settings) -> Any:
+    """The network area in WGS84 for a polygon query, valid after the reprojection.
+
+    A boundary valid in the working CRS can come back self-intersecting from the
+    reprojection (near-touching lobes), and OSMnx refuses an invalid polygon.
+    """
+    wgs = gpd.GeoSeries([boundary.network_geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
+    return valid_polygonal(wgs)
+
+
 def fetch_pois_osmnx(
     boundary: LoadedBoundary,
     settings: Settings,
@@ -221,9 +232,7 @@ def fetch_pois_osmnx(
     """
     import osmnx as ox
 
-    wgs_boundary = (
-        gpd.GeoSeries([boundary.network_geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
-    )
+    wgs_boundary = _wgs_area(boundary, settings)
     out: dict[str, gpd.GeoDataFrame] = {}
     for category in settings.poi.categories_for("nearest"):
         tags = settings.poi.presets[category]
@@ -300,9 +309,7 @@ def fetch_pois_quackosm(
     categories = settings.poi.categories_for("nearest")
     if not categories:
         return {}
-    wgs_boundary = (
-        gpd.GeoSeries([boundary.network_geometry], crs=boundary.crs).to_crs(settings.crs.geographic_crs).iloc[0]
-    )
+    wgs_boundary = _wgs_area(boundary, settings)
     _check_pbf_covers(read_header(pbf_path).bbox_wgs84, boundary.network_bbox_wgs84, pbf_path)
     check_cancel(cancel, stage="load_pois")
     gdf = convert_pbf_to_geodataframe(

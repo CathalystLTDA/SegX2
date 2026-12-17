@@ -31,4 +31,26 @@ def representative_points(geoms: gpd.GeoSeries) -> gpd.GeoSeries:
     return gpd.GeoSeries(chosen, index=geoms.index, crs=geoms.crs)
 
 
-__all__ = ["representative_points"]
+def valid_polygonal(geom):
+    """*geom* made valid, keeping only its polygonal parts (a Polygon/MultiPolygon).
+
+    Boundaries drawn by hand or exported between CRSs often carry a tiny
+    self-intersection. GEOS operations mostly tolerate it, but a query that
+    validates its polygon (OSMnx ``features_from_polygon``) refuses it, and a
+    reprojection can bring back an invalidity a union had removed. Repairing
+    with :func:`shapely.make_valid` keeps the area (a self-touching ring splits
+    into its lobes); the lines and points a repair can leave are dropped.
+    """
+    import shapely
+    from shapely.geometry import MultiPolygon, Polygon
+
+    if geom is None or geom.is_empty or geom.is_valid:
+        return geom
+    fixed = shapely.make_valid(geom)
+    if isinstance(fixed, (Polygon, MultiPolygon)):
+        return fixed
+    parts = [p for p in shapely.get_parts(fixed) if isinstance(p, (Polygon, MultiPolygon))]
+    return shapely.union_all(parts) if parts else fixed
+
+
+__all__ = ["representative_points", "valid_polygonal"]

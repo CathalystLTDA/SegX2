@@ -125,3 +125,38 @@ def test_load_boundary_honours_explicit_working_crs(tmp_path) -> None:
     s = Settings(crs=CRSConfig(working_crs="EPSG:31982"))
     loaded = load_boundary(f, s)
     assert loaded.crs == "EPSG:31982"
+
+
+def _bowtie() -> Polygon:
+    # A self-intersecting ring (a "bow tie") around Porto Alegre, in WGS84.
+    return Polygon([(-51.2, -30.1), (-51.1, -30.0), (-51.1, -30.1), (-51.2, -30.0), (-51.2, -30.1)])
+
+
+def test_load_boundary_repairs_an_invalid_polygon(tmp_path, caplog) -> None:
+    path = tmp_path / "bowtie.gpkg"
+    gpd.GeoDataFrame(geometry=[_bowtie()], crs="EPSG:4326").to_file(path, driver="GPKG")
+    with caplog.at_level("WARNING"):
+        boundary = load_boundary(path, Settings())
+    assert boundary.geometry.is_valid
+    assert boundary.geometry.area > 0
+    assert "repaired" in caplog.text
+
+
+def test_valid_polygonal_keeps_area_and_drops_non_polygon_parts() -> None:
+    from shapely.geometry import box
+
+    from segx.io._geometry import valid_polygonal
+
+    fixed = valid_polygonal(_bowtie())
+    assert fixed.is_valid and fixed.geom_type in {"Polygon", "MultiPolygon"}
+    valid = box(0, 0, 1, 1)
+    assert valid_polygonal(valid) is valid  # valid input passes through untouched
+
+
+def test_wgs_query_area_is_valid_after_reprojection(tmp_path) -> None:
+    from segx.io.pois import _wgs_area
+
+    path = tmp_path / "bowtie.gpkg"
+    gpd.GeoDataFrame(geometry=[_bowtie()], crs="EPSG:4326").to_file(path, driver="GPKG")
+    settings = Settings()
+    assert _wgs_area(load_boundary(path, settings), settings).is_valid
