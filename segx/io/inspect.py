@@ -446,32 +446,3 @@ def _preview_od(path: str | Path, endpoints: dict[str, Any], max_features: int) 
         "features": features,
         "sampled": sampled,
     }
-
-    try:
-        gdf = pyogrio.read_dataframe(path, max_features=max_features)
-    except (DataSourceError, DataLayerError) as exc:
-        raise InputError(f"cannot read layer: {path}: {exc}", details={"path": str(path)}) from exc
-    gdf = gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
-    if gdf.empty:
-        return result
-    if gdf.crs is None:
-        gdf = gdf.set_crs(_DISPLAY_CRS)
-    gdf = gdf.to_crs(_DISPLAY_CRS)
-
-    geoms = gdf.geometry
-    if kind != "POINT":
-        minx, miny, maxx, maxy = geoms.total_bounds
-        tolerance = max(maxx - minx, maxy - miny) * _SIMPLIFY_FRACTION
-        if tolerance > 0:
-            geoms = geoms.simplify(tolerance, preserve_topology=True)
-
-    columns = [c for c in gdf.columns if c != gdf.geometry.name][:_MAX_PREVIEW_PROPERTIES]
-    for geom, (_, row) in zip(geoms, gdf.iterrows(), strict=True):
-        result["features"].append(
-            {
-                "type": "Feature",
-                "geometry": geom.__geo_interface__,
-                "properties": {str(c): _scalar(row[c]) for c in columns},
-            }
-        )
-    return result
