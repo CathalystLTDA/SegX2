@@ -22,14 +22,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-_KEEP_ENV = ("SYSTEMROOT", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOME")
+_KEEP_ENV = ("SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOME")
 
 
 def _command(target: str) -> tuple[list[str], dict[str, str]]:
     if target == "--dev":
         return [sys.executable, "-m", "segx.rpc"], dict(os.environ)
     env = {k: v for k, v in os.environ.items() if k.upper() in _KEEP_ENV}
-    env["PATH"] = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
+    if sys.platform == "win32":
+        env["PATH"] = os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32")
+    else:  # macOS / Linux: system tools only, no Homebrew, uv or Python
+        env["PATH"] = "/usr/bin:/bin"
     return [str(Path(target).resolve())], env
 
 

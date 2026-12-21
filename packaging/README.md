@@ -16,7 +16,8 @@ Output: `build/dist/segx-rpc/` (`segx-rpc.exe` + `_internal/`). About 2–3 min.
 ## Smoke test
 
 ```powershell
-# frozen binary, with PATH reduced to System32 (no uv / Python visible)
+# frozen binary, with PATH reduced to system tools (no uv / Python visible)
+# on macOS the binary is build/dist/segx-rpc/segx-rpc (no .exe)
 uv run --no-sync python packaging/smoke_rpc.py build/dist/segx-rpc/segx-rpc.exe [request.json ...]
 # same requests against the unfrozen engine, for comparison
 uv run --no-sync python packaging/smoke_rpc.py --dev [request.json ...]
