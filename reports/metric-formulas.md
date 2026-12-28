@@ -1,14 +1,27 @@
 # SegX — How each metric is computed
 
-**Scope of this document:** for every per-segment and per-group measure (P4, P5, P7.1), the
+> **Renamed or changed on 2026-12-28**, after the review of the measures with their authors. Files
+> written before have no `metric_formulas` in their metadata.
+>
+> | Before | Now | |
+> |---|---|---|
+> | `diversity` | `volume_weighted_social_diversity` | same values |
+> | `experienced_segregation` | `mobility_segregation` | same values |
+> | `exposure` | `group_centred_exposure` | same values |
+> | `dominant_trajectories` | `predominant_group` | the class only; `dominance` equalled `mobility_segregation` |
+> | `segregated_trajectories` (`LQ ≥ 2`) | `exclusive_spaces` | **new rule** |
+> | `intergroup_contact` (`1 − Σ pᵢ²`, per street) | `intergroup_contact` | **same name, new formula**: a matrix |
+> | — | `social_diversity`, `predominance_intensity` | new |
+
+**Scope of this document:** for every per-segment and per-group measure, the
 **exact formula** used, the **edge-case convention**, and the **code that implements it**, with
 links to the source. The path fragmentation index has its own report,
 [P7.3-path-fragmentation.md](P7.3-path-fragmentation.md), because it is measured per path
 rather than per segment.
 
 Every metric is a *plugin* (`segx/metrics/`): it reads **the same
-per-segment table** produced by aggregation (P4) and returns (a) a per-segment value and
-(b) a single network-wide indicator. None of them touch routing or aggregation.
+per-segment table** produced by aggregation (P4) and returns (a) its values, per
+segment or per group, and (b) a network-wide indicator. None of them touch routing or aggregation.
 
 ---
 
@@ -111,7 +124,7 @@ a segment with `Pₜ = 0` → **`NaN`** (the measure is undefined, it is not zer
 
 ## 1. Base functions (shared)
 
-Three pure mathematical functions, tested against hand-computed values on the synthetic city
+Two pure mathematical functions, tested against hand-computed values on the synthetic city
 (`tests/unit/test_entropy.py`, `segx/validation/synthetic_city.py`).
 
 ### 1.1 Shannon entropy `H`
@@ -160,29 +173,18 @@ def normalized_entropy(counts: Iterable[float], n_classes: int, base: float = 2.
     return h / (math.log(n_classes) / math.log(base))
 ```
 
-### 1.3 Gini–Simpson index
-
-$$G \;=\; 1 - \sum_i p_i^{2}$$
-
-[`segx/metrics/entropy.py`](../segx/metrics/entropy.py)
-
-```python
-def gini_simpson(counts: Iterable[float]) -> float:
-    counts = [float(c) for c in counts]
-    if any(c < 0 for c in counts):
-        raise ValueError("counts must be non-negative")
-    total = math.fsum(counts)
-    if total <= 0.0:
-        return math.nan
-    sum_sq = math.fsum((c / total) ** 2 for c in counts)
-    g = 1.0 - sum_sq
-    # clamp tiny negative dust from floating-point
-    return 0.0 if g < 0.0 else g
-```
-
 ---
 
-## 2. Per-segment diversity — `diversity` (P4)
+## 2. Social diversity
+
+Two readings of the same entropy, each a metric of its own.
+
+### 2.1 `social_diversity`
+
+`H(s)` of §1.1, in bits: how mixed the people on the street are, whatever their number. `0` = a single
+class, `log₂ n` = every class equally present, `NaN` = nobody. **Network indicator:** mean over segments.
+
+### 2.2 `volume_weighted_social_diversity`
 
 **What it is.** The formula **exactly as written in Netto et al. (2018),
 *A temporal geography of encounters*, fig. 5** — the social diversity of each street segment.
@@ -218,7 +220,7 @@ def segment_diversity(counts: Iterable[float], base: float = 2.0) -> float:
 
 Applied to the table (one value per segment, per attribute, per partition):
 
-[`ShannonEntropyMetric.compute` in `segx/metrics/entropy.py`](../segx/metrics/entropy.py)
+[`VolumeWeightedDiversityMetric.compute` in `segx/metrics/entropy.py`](../segx/metrics/entropy.py)
 
 ```python
 return per_segment_values(edge_table, self.GROUP_KEYS, "mass", segment_diversity, self.name)
@@ -229,18 +231,16 @@ function to each segment's class-mass array; it returns exactly what
 `edge_table.groupby(keys, sort=False)["mass"].apply(lambda s: fn(s.to_numpy()))` would,
 without building a pandas object per group.
 
-> **Alternative:** the normalized `h` (comparable across segments) instead of `D` (the paper's
-> formula, sensitive to volume). Swapping is a one-line change; nothing in routing/aggregation
-> depends on the choice.
+> Use `D` for maps, where a busy mixed avenue should stand out, and `H` to compare streets or cities.
 
 ---
 
-## 3. Experienced segregation — `experienced_segregation` (P5)
+## 3. Mobility segregation — `mobility_segregation`
 
-**What it is.** The degree of **social homogeneity** experienced along trajectories: the
+**What it is.** The degree of **social homogeneity** of each street segment: the
 complement of the normalized entropy.
 
-$$S(s) \;=\; 1 - h(s)$$
+$$MS(s) \;=\; 1 - h(s)$$
 
 - `0` → perfectly mixed segment (`h = 1`);
 - `1` → fully homogeneous segment (a single class);
@@ -251,8 +251,8 @@ $$S(s) \;=\; 1 - h(s)$$
 [`segx/metrics/entropy.py`](../segx/metrics/entropy.py)
 
 ```python
-class ExperiencedSegregationMetric(Metric):
-    name = "experienced_segregation"
+class MobilitySegregationMetric(Metric):
+    name = "mobility_segregation"
 
     def compute(self, edge_table, settings: Settings):
         def _seg(masses):
@@ -273,31 +273,38 @@ return per_segment_values(edge_table, _SEGMENT_KEYS, "mass", fn, value_name)
 
 ---
 
-## 4. Intergroup contact probability — `intergroup_contact` (P5)
+## 4. Intergroup contact — `intergroup_contact`
 
-**What it is.** The probability that **two people drawn at random from the segment belong to
-different groups** — the *exposure/probability* measure.
+**What it is.** One value per **ordered pair of groups**: the average share of group *j* on the streets
+group *g* uses, weighted by how present *g* is on each.
 
-$$C(s) \;=\; 1 - \sum_i p_i^{2}$$
+$$IC^{g \to j} \;=\; \frac{\sum_s P_g(s)\, p_j(s)}{\sum_s P_g(s)}$$
 
-Distinct from entropy: entropy measures *diversity*; this measures *contact likelihood*.
-`0.0` → everyone in the same group (intergroup contact impossible). `NaN` → segment with no mass.
+- A row adds up to 1: it is the composition of the people *g* moves among.
+- The diagonal is the group's **isolation**.
+- It is **not symmetric**. A small group can meet mostly the large one, and the large one hardly meet
+  it. What balances is the total contact: `P_g · IC(g→j) = P_j · IC(j→g)`.
+- A group nobody travels in has a row of `NaN`; the others meet it at a true `0`.
 
-**Network indicator:** mean over segments.
+**Worked example.** Street A carries 6 low + 2 high, street B 2 low + 2 mid. `low` meets `high` at
+`(6 · 0.25 + 2 · 0) / 8 = 0.1875`; `high` meets `low` at `2 · 0.75 / 2 = 0.75`.
 
-[`segx/metrics/entropy.py`](../segx/metrics/entropy.py)
+Every travel mode counts at 1 here: `metrics.cross_mode` acts on `group_centred_exposure` only (§5). With
+a factor other than 1 the two therefore describe different compositions of the same street.
+
+There is no single network number; the matrix is the indicator (`metrics.xlsx`: `intergroup_contact`, one
+row per pair, and `intergroup_contact_matrix`).
+
+[`segx/metrics/intergroup_contact.py`](../segx/metrics/intergroup_contact.py)
 
 ```python
-class IntergroupContactMetric(Metric):
-    name = "intergroup_contact"
-
-    def compute(self, edge_table, settings: Settings):
-        return _per_segment(edge_table, gini_simpson, self.name)
+met = mass.T @ (mass / mass.sum(axis=1, keepdims=True))  # mass: segment × class
+value = met[g, j] / mass.sum(axis=0)[g]
 ```
 
 ---
 
-## 5. Social exposure — `exposure` (P5, travel modes since P7.1)
+## 5. Group-centred exposure — `group_centred_exposure`
 
 **What it is.** Per **social group** (not per segment): how much diversity that group
 potentially encounters along its daily trajectories.
@@ -326,7 +333,7 @@ Result: **one value per group**, per partition. A group that traverses no segmen
 | 0 | the modes never meet | the mean of the exposures inside each mode, weighted by *g*'s presence in it |
 | 0.8 | someone of another mode counts 80 % | in between |
 
-**It changes `exposure` only.** A per-street measure has no observer, so with `f ≠ 1` it would need
+**It changes this metric only.** A per-street measure has no observer, so with `f ≠ 1` it would need
 one map per observer mode; the maps always count every mode at 1. A run with `f = 0.8` therefore
 uses two rules, and its metadata says so (`cross_mode_weights`). The rows of a separate mode
 (`metrics.separate_modes`) count that mode only, whatever the factor.
@@ -354,7 +361,7 @@ uses two rules, and its metadata says so (`cross_mode_weights`). The rows of a s
 
 **Network indicator:** mean exposure across groups.
 
-[`ExposureMetric` and `exposure_across_modes` in `segx/metrics/exposure.py`](../segx/metrics/exposure.py)
+[`GroupCentredExposureMetric` and `exposure_across_modes` in `segx/metrics/exposure.py`](../segx/metrics/exposure.py)
 
 ```python
 factor = np.array([[weights.factor_for(str(a), str(b)) for b in modes] for a in modes])
@@ -380,119 +387,77 @@ value = weighted / mass.sum(axis=(0, 1))
 > [`segx/aggregation/mode_audit.py`](../segx/aggregation/mode_audit.py).
 
 Before 2026-12-28 this was a second metric, `cross_mode_exposure`, with one value per observer mode
-and a default factor of 0.5, and `exposure` was the `f = 0` case, reported per mode.
+and a default factor of 0.5, and `exposure` (as it was called) was the `f = 0` case, reported per mode.
 
 ---
 
-## 6. Dynamic segregation / dominant group — `dominant_trajectories` (P5)
+## 6. Predominant group and its intensity
 
-**What it is.** Per segment, **which group has the highest presence** (the segment's colour on
-the map) and **how sharply** it dominates (the intensity).
+### 6.1 `predominant_group`
 
-$$\text{dominant\_class}(s) \;=\; \arg\max_i P_i(s)$$
+**Which group has the highest presence** on each segment, its colour on the map:
 
-$$\text{dominance}(s) \;=\; 1 - h(s)$$
+$$\text{predominant}(s) \;=\; \arg\max_i P_i(s)$$
 
-The weight uses the **whole distribution** (normalized
-entropy), not just the winner's share:
+A segment with no mass → `None`; a tie goes to the class that comes first in the schema. **Network
+indicator:** segments and km where each group predominates, per layer.
 
-- `33 / 33 / 34` → dominance ≈ `0` (near-perfect tie, even though there is a winner);
-- `0 / 0 / 100` → dominance `= 1`.
+[`segx/metrics/predominant_group.py`](../segx/metrics/predominant_group.py)
 
-A segment with no mass → `dominant_class = None` and `dominance = NaN` (never a spurious winner).
+### 6.2 `predominance_intensity`
 
-**Network indicator:** mean dominance across segments (`value_column = "dominance"`).
+**How far each group is above or below its share of the city**, on every segment and for every group:
 
-[`segx/metrics/dominant_trajectories.py`](../segx/metrics/dominant_trajectories.py)
+$$PI_g(s) \;=\; \frac{p_g(s) - p_g(\text{city})}{1 - p_g(\text{city})} \qquad p_g(\text{city}) = \frac{\sum_{s} P_g(s)}{\sum_{s} P_t(s)}$$
 
-```python
-groups = segment_groups(edge_table, _SEGMENT_KEYS)
-for masses, classes in groups.arrays("mass", "class"):
-    total = math.fsum(masses)
-    if total <= 0.0:
-        dominant, dominance = None, math.nan
-    else:
-        winner = int(masses.argmax())
-        dominant = str(classes[winner])
-        dominance = 1.0 - normalized_entropy(masses, n_classes=len(masses))
-    dominants.append(dominant)
-    dominances.append(dominance)
-```
+`1` → the group alone; `0` → as in the city; negative → under-represented, down to
+`−p_g(city) / (1 − p_g(city))` where it is absent (below −1 for a group above half of the city).
 
-> Note that `dominance` and `experienced_segregation` (§3) use **the same expression `1 − h`**:
-> the former tracks *who* dominates the segment, the latter is the aggregate homogeneity
-> indicator. They are two readings of the same quantity, and that is intentional.
+**The city reference is the share of the *trips***, not of the residents: the mass of the partition the
+row belongs to, rail included. A separate mode is compared with that mode's own travellers. A group that
+is the whole partition has no defined intensity (`NaN`).
+
+**Network indicator:** mean over segments, per group.
+
+[`segx/metrics/_shares.py`](../segx/metrics/_shares.py), [`segx/metrics/predominance_intensity.py`](../segx/metrics/predominance_intensity.py)
 
 ---
 
-## 7. Most exclusive segments — `segregated_trajectories` (P5)
+## 7. Exclusive spaces — `exclusive_spaces`
 
-**What it is.** The segments used **disproportionately by a single group**. The
-unit of analysis is the **street segment** (not the whole trajectory — which is why nothing
-needs to be retained per trajectory).
+**What it is.** The segments used almost only by one group:
 
-For each segment *s* and class *g*, a **location quotient**:
+$$EX_g(s) \;=\; 1 - \frac{1 - p_g(s)}{1 - p_g(\text{city})}, \qquad \text{exclusive}(s, g) = \big[\,EX_g(s) \ge \tau\,\big]$$
 
-$$LQ_g(s) \;=\; \frac{p_g(s)}{p_g(\text{partition})} \;=\; \frac{P_g(s) / P_t(s)}{\sum_{s'} P_g(s') \big/ \sum_{s'} P_t(s')}$$
+`τ = metrics.exclusive_spaces.min_intensity`, default **0.90**: the other groups together are present 90 %
+less than if the street had the city's composition. `EX` is algebraically `PI` (§6.2); one function
+computes both.
 
-— group *g*'s share **on that segment** divided by *g*'s share **across the whole partition**.
-`LQ = 1` → the group is as present there as in the city average; `LQ > 1` →
-**over-represented**.
+The share a group needs on the street is `τ + (1 − τ) · p_g(city)`. It never passes 100 %, so **any group
+can have exclusive streets**. The rule this replaces, a location quotient `LQ ≥ 2`, asked a group above
+half of the city for more than 100 %. The equivalent `LQ` cut is a different one per group:
+`LQ_g ≥ [1 − (1 − τ)(1 − p_g)] / p_g`. `lq` is still written, for every group, as a description.
+`τ` must be above 0.5, so that no street is exclusive to two groups.
 
-A segment is flagged **`exclusive`** when its **dominant group**'s `LQ` reaches the threshold:
+**Outputs**, per segment and group: `share`, `lq`, `ex`, `exclusive`. **Network indicator**, per group and
+layer: exclusive and used segments and km, and the share of the km. `exclusive_spaces_by_cut` repeats it
+for τ from 0.50 to 1.00.
 
-$$\text{exclusive}(s) \;=\; \big[\, LQ_{\text{dominant}}(s) \;\ge\; \tau \,\big], \qquad \tau = \texttt{metrics.exclusive\_lq\_threshold} \;(\text{default } 2.0)$$
+**Read with care:**
 
-The threshold is configurable ([`segx/config.py`](../segx/config.py)) and is
-a parameter that directly affects the results. A segment with no mass, or a group
-absent from the whole partition (`0/0`), → `LQ = NaN` and `exclusive = False`.
+- **Few trips look exclusive.** A street with one trip has one group and `EX = 1`. No minimum and no
+  statistical test is applied, by decision; `n_paths` is in the same row to look at or filter by. In Porto
+  Alegre (OD 2023, all modes) 48 to 68 % of the exclusive km have three paths or fewer.
+- The group is only as good as the input: in Porto Alegre, income is that of the origin's census cell.
 
-[`segx/metrics/segregated_trajectories.py`](../segx/metrics/segregated_trajectories.py)
-
-```python
-threshold = settings.metrics.exclusive_lq_threshold
-df = edge_table
-part = list(_PARTITION_KEYS)
-# global group share within the partition: total_g / total_all
-total_g = df.groupby([*part, "class"], sort=False)["mass"].transform("sum")
-total_all = df.groupby(part, sort=False)["mass"].transform("sum")
-global_p = total_g / total_all  # NaN/inf where the partition has no mass
-# segment group share: mass_g / segment_total
-seg_total = df.groupby(list(_SEGMENT_KEYS), sort=False)["mass"].transform("sum")
-seg_p = df["mass"] / seg_total
-df = df.assign(_lq=(seg_p / global_p))
-
-groups = segment_groups(df, _SEGMENT_KEYS)
-for masses, classes, seg_lq in groups.arrays("mass", "class", "_lq"):
-    total = math.fsum(masses)
-    if total <= 0.0:
-        dominant, lq, exclusive = None, math.nan, False
-    else:
-        winner = int(masses.argmax())
-        dominant = str(classes[winner])
-        lq = float(seg_lq[winner])
-        exclusive = bool(lq >= threshold) if not math.isnan(lq) else False
-```
-
-**Network indicator** (this metric overrides the default summary): count and **share of
-exclusive segments per dominant group** —
-
-$$\text{share\_exclusive}(g) \;=\; \frac{\#\{s : \text{dominant}(s) = g \ \wedge\ \text{exclusive}(s)\}}{\#\{s : \text{dominant}(s) = g\}}$$
-
-[`segx/metrics/segregated_trajectories.py`](../segx/metrics/segregated_trajectories.py)
-
-```python
-keys = ["mode", "category", "binding", "attribute", "dominant_class"]
-out = grouped.agg(n_segments=("exclusive", "size"), n_exclusive=("exclusive", "sum")).reset_index()
-out["share_exclusive"] = out["n_exclusive"] / out["n_segments"]
-```
+[`segx/metrics/exclusive_spaces.py`](../segx/metrics/exclusive_spaces.py)
 
 ---
 
 ## 8. From per-segment value to network indicator
 
-Except for exclusivity (§7), every metric reduces the map to **one number per partition** by the
-same rule: the **mean of the value column, skipping `NaN`** — segments with no demographic mass
+The entropy metrics (§2, §3) and the exposure (§5) reduce to **one number per partition** by the
+same rule (§4, §6 and §7 say what theirs is): the **mean of the value column, skipping `NaN`** — segments with no demographic mass
 simply drop out of the count, instead of dragging the mean down as if they were zeros.
 
 $$\overline{M} \;=\; \frac{1}{|S^{*}|}\sum_{s \in S^{*}} M(s), \qquad S^{*} = \{s : M(s) \neq \text{NaN}\}$$
@@ -510,8 +475,8 @@ def summarize(self, per_segment, settings: Settings):
 
 And the orchestrator runs **every active metric** — all registered metrics, narrowed by
 `metrics.enabled` and then `metrics.disabled` — over the same table, storing each one's map +
-summary. A metric that declares extra inputs in `requires` (only `path_fragmentation`, which
-needs the per-path table) receives them; every other metric gets the edge table alone:
+summary. A metric that declares extra inputs in `requires` (`path_fragmentation`, the per-path table;
+`group_centred_exposure`, the modes apart) receives them; every other metric gets the edge table alone:
 
 [`aggregate` in `segx/orchestrator.py`](../segx/orchestrator.py)
 
@@ -537,12 +502,11 @@ A segment with per-class income masses `P = (low 10, mid 30, high 60)`, so `Pₜ
 |---|---|---|
 | Entropy `H` | `−(0.1·log₂0.1 + 0.3·log₂0.3 + 0.6·log₂0.6)` = `0.33219 + 0.52109 + 0.44218` | **1.29546 bits** |
 | Normalized `h` | `1.29546 / log₂3` = `1.29546 / 1.58496` | **0.81735** |
-| Diversity `D` (§2) | `Pₜ · H` = `100 × 1.29546` | **129.546** |
-| Experienced segregation (§3) | `1 − h` | **0.18265** |
-| Intergroup contact (§4) | `1 − (0.1² + 0.3² + 0.6²)` = `1 − 0.46` | **0.54** |
-| Dominant group (§6) | `argmax P` | **high** |
-| Dominance (§6) | `1 − h` | **0.18265** |
-| `LQ` of the dominant (§7) | assuming `high` = 30% of the partition mass: `0.6 / 0.3` | **2.0 → `exclusive` ✅** (τ = 2.0) |
+| Volume-weighted social diversity `D` (§2.2) | `Pₜ · H` = `100 × 1.29546` | **129.546** |
+| Mobility segregation (§3) | `1 − h` | **0.18265** |
+| Predominant group (§6.1) | `argmax P` | **high** |
+| Intensity of `high` (§6.2, §7) | with `high` = 30 % of the city's trips: `(0.6 − 0.3) / (1 − 0.3)` | **0.42857**, not exclusive (τ = 0.90) |
+| Share `high` would need | `0.9 + 0.1 × 0.3` | **93 %** |
 
 And the **exposure** (§5) of group `low`, assuming it traverses two segments — the one above
 (`P_low = 10`, `H = 1.29546`) and a second with `P_low = 40`, `H = 0.5`:
@@ -565,12 +529,12 @@ Every measure has a test with a hand-computed value (the synthetic city in
 
 | Metric | Implementation | Test |
 |---|---|---|
-| `shannon_entropy`, `normalized_entropy`, `segment_diversity`, `gini_simpson` | [segx/metrics/entropy.py](../segx/metrics/entropy.py) | [tests/unit/test_entropy.py](../tests/unit/test_entropy.py) |
-| `diversity` | [segx/metrics/entropy.py](../segx/metrics/entropy.py) | [tests/unit/test_entropy.py](../tests/unit/test_entropy.py), [tests/unit/test_aggregation.py](../tests/unit/test_aggregation.py) |
-| `experienced_segregation`, `intergroup_contact` | [segx/metrics/entropy.py](../segx/metrics/entropy.py) | [tests/unit/test_refining.py](../tests/unit/test_refining.py) |
-| `exposure` | [segx/metrics/exposure.py](../segx/metrics/exposure.py) | [tests/unit/test_exposure.py](../tests/unit/test_exposure.py) |
-| `dominant_trajectories` | [segx/metrics/dominant_trajectories.py](../segx/metrics/dominant_trajectories.py) | [tests/unit/test_dominant.py](../tests/unit/test_dominant.py) |
-| `segregated_trajectories` | [segx/metrics/segregated_trajectories.py](../segx/metrics/segregated_trajectories.py) | [tests/unit/test_segregated.py](../tests/unit/test_segregated.py) |
+| `shannon_entropy`, `normalized_entropy`, `segment_diversity` | [segx/metrics/entropy.py](../segx/metrics/entropy.py) | [tests/unit/test_entropy.py](../tests/unit/test_entropy.py) |
+| `social_diversity`, `volume_weighted_social_diversity`, `mobility_segregation` | [segx/metrics/entropy.py](../segx/metrics/entropy.py) | [tests/unit/test_refining.py](../tests/unit/test_refining.py) |
+| `intergroup_contact` | [segx/metrics/intergroup_contact.py](../segx/metrics/intergroup_contact.py) | [tests/unit/test_intergroup_contact.py](../tests/unit/test_intergroup_contact.py) |
+| `group_centred_exposure` | [segx/metrics/exposure.py](../segx/metrics/exposure.py) | [tests/unit/test_exposure.py](../tests/unit/test_exposure.py) |
+| `predominant_group` | [segx/metrics/predominant_group.py](../segx/metrics/predominant_group.py) | [tests/unit/test_predominant_group.py](../tests/unit/test_predominant_group.py) |
+| `predominance_intensity`, `exclusive_spaces` | [segx/metrics/exclusive_spaces.py](../segx/metrics/exclusive_spaces.py) | [tests/unit/test_exclusive_spaces.py](../tests/unit/test_exclusive_spaces.py) |
 | aggregated-mass conservation | [segx/aggregation/edge_accumulator.py](../segx/aggregation/edge_accumulator.py) | [tests/integration/test_pipeline_synthetic.py](../tests/integration/test_pipeline_synthetic.py) |
 
 Reproduce: `uv run pytest -q`.

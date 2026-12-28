@@ -142,7 +142,14 @@ def test_every_figure_family_is_drawn_into_its_folder(run, tmp_path):
     assert "od-commute/mobility_segregation_income.png" in segments
     assert "od-commute/group_centred_exposure_income.png" in figs.files["charts"]
     assert "od-commute/predominant_group_counts_income.png" in figs.files["charts"]
+    for label in ("low", "high"):
+        assert f"od-commute/predominance_intensity_income_{label}.png" in segments
+    assert "od-commute/exclusive_spaces_income.png" in segments
+    for chart in ("intergroup_contact", "exclusive_spaces", "exclusive_spaces_by_cut"):
+        assert f"od-commute/{chart}_income.png" in figs.files["charts"]
     assert {
+        "exclusive_spaces_by_cut.csv",
+        "intergroup_contact_matrix.csv",
         "volume_weighted_social_diversity_by_segment.csv",
         "partition_summary.csv",
         "group_centred_exposure_summary.csv",

@@ -647,6 +647,27 @@ def _plot_predominant(canvas, geo, edge_part, attr, out: Path, where: str) -> di
     return counts
 
 
+def _plot_intensity(canvas, geo, df, label: str, out: Path, where: str, attribute: str) -> bool:
+    """One class's predominance intensity, diverging from the city's own share (0)."""
+    import matplotlib
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+
+    df = df[(df["class"] == label) & df["predominance_intensity"].notna()]
+    if df.empty:
+        return False
+    # A large class can fall below -1 where it is absent; the scale stays symmetric.
+    vals = df["predominance_intensity"].to_numpy(dtype=float).clip(-1.0, 1.0)
+    norm, cm = Normalize(vmin=-1.0, vmax=1.0), matplotlib.colormaps["RdBu_r"]
+    segs, rows = _segment_lines(geo, df)
+    with canvas.figure(out) as (fig, ax):
+        ax.add_collection(_lines(segs, cm(norm(vals[rows])), width=1.3))
+        bar = fig.colorbar(ScalarMappable(norm=norm, cmap=cm), ax=ax, shrink=0.6, pad=0.02)
+        bar.set_label("predominance intensity  (0 = as in the city, 1 = this group alone; clipped at −1)")
+        ax.set_title(f"SegX — predominance intensity of {attribute} = {label} ({where})")
+    return True
+
+
 def _plot_exclusive(canvas, geo, df, attr, out: Path, where: str) -> bool:
     df = df[df["share"].notna()]
     if df.empty:
@@ -743,8 +764,7 @@ def _chart_per_mode(canvas, frames: dict[str, Any], attr, out: Path, *, ylabel: 
     modes = list(dict.fromkeys(first["mode"]))
     colours = class_colours(classes)
     with canvas.figure(out, size=(4 * len(modes) + 2, 5), map_axes=False) as (fig, _ax):
-        fig.clear()
-        axes = fig.subplots(1, len(modes), squeeze=False, sharey=True)[0]
+        axes = _panels(fig, modes, sharey=True)
         x = np.arange(len(classes))
         series = list(frames.items())
         width = 0.8 / len(series)
@@ -758,11 +778,64 @@ def _chart_per_mode(canvas, frames: dict[str, Any], attr, out: Path, *, ylabel: 
                 else:
                     ax.bar(x + (k - (len(series) - 1) / 2) * width, heights, width, label=col, color=_FALLBACK[k])
                     ax.set_xticks(x, classes)
-            ax.set_title("all travel modes" if mode == POOLED_MODE else f"mode: {mode}", fontsize=10)
         axes[0].set_ylabel(ylabel)
         if len(series) > 1:
             axes[0].legend(fontsize=8)
         fig.suptitle(title, fontsize=11)
+    return True
+
+
+def _panels(fig, modes: list[str], **kwargs):
+    """One axis per travel mode on a cleared figure, titled."""
+    fig.clear()
+    axes = fig.subplots(1, len(modes), squeeze=False, **kwargs)[0]
+    for ax, mode in zip(axes, modes, strict=True):
+        ax.set_title("all travel modes" if mode == POOLED_MODE else f"mode: {mode}", fontsize=10)
+    return axes
+
+
+def _chart_contact(canvas, df, attr, out: Path, where: str) -> bool:
+    """The contact matrix as a heat map, one panel per travel mode."""
+    from segx.metrics.intergroup_contact import contact_matrix
+
+    if df is None or df.empty:
+        return False
+    modes = list(dict.fromkeys(df["mode"]))
+    with canvas.figure(out, size=(4.6 * len(modes) + 1, 5), map_axes=False) as (fig, _ax):
+        for ax, mode in zip(_panels(fig, modes), modes, strict=True):
+            matrix = contact_matrix(df[df["mode"] == mode])
+            values = matrix.to_numpy(dtype=float)
+            ax.imshow(values, cmap="Blues", vmin=0.0, vmax=1.0, aspect="auto")
+            for (i, j), value in np.ndenumerate(values):
+                text = "–" if np.isnan(value) else f"{value:.0%}"
+                weight = "bold" if i == j else "normal"  # the diagonal is isolation
+                ax.text(j, i, text, ha="center", va="center", weight=weight, color="white" if value > 0.6 else "black")
+            ax.set_xticks(range(len(matrix.columns)), matrix.columns)
+            ax.set_yticks(range(len(matrix.index)), matrix.index)
+            ax.set_xlabel(f"{attr.name} group met")
+        fig.axes[0].set_ylabel(f"{attr.name} group that meets")
+        fig.suptitle(f"SegX — intergroup contact ({where}); each row adds up to 100 %, bold = isolation", fontsize=11)
+    return True
+
+
+def _chart_cuts(canvas, df, attr, cut: float, out: Path, where: str) -> bool:
+    """Share of the street km exclusive to each class against the cut."""
+    df = df[(df["layer"] == "street") & df["share_km"].notna()] if df is not None and not df.empty else None
+    if df is None or df.empty:
+        return False
+    colours, modes = class_colours(attr.class_labels), list(dict.fromkeys(df["mode"]))
+    with canvas.figure(out, size=(4.6 * len(modes) + 1, 5), map_axes=False) as (fig, _ax):
+        axes = _panels(fig, modes, sharey=True)
+        for ax, mode in zip(axes, modes, strict=True):
+            for label in attr.class_labels:
+                line = df[(df["mode"] == mode) & (df["class"] == label)].sort_values("min_intensity")
+                ax.plot(line["min_intensity"], 100 * line["share_km"], marker="o", color=colours[label], label=label)
+            ax.axvline(cut, color="#888888", linestyle="--", linewidth=1)
+            ax.set_xlabel("cut on EX (dashed: the one used)")
+        axes[0].set_ylim(bottom=0)  # shared axis: only once every panel is drawn, or it freezes the top
+        axes[0].set_ylabel("% of the street km exclusive to the group")
+        axes[0].legend(fontsize=8, title=attr.name)
+        fig.suptitle(f"SegX — exclusive spaces by cut ({where}, {attr.name})", fontsize=11)
     return True
 
 
@@ -806,6 +879,8 @@ def _write_tables(aggregation, tables: Path) -> list[str]:
             csv(aggregation.metrics[name], f"{name}_by_segment.csv")
         if name in aggregation.summaries and not aggregation.summaries[name].empty:
             csv(aggregation.summaries[name], f"{name}_summary.csv")
+    for name, table in aggregation.tables.items():
+        csv(table, f"{name}.csv")
     audit = aggregation.stats.get("cross_mode")
     if audit:
         (tables / "cross_mode_audit.json").write_text(json.dumps(audit, indent=2, default=str), encoding="utf-8")
@@ -1008,6 +1083,21 @@ def render_figures(
                         canvas, geo, _partition(metrics["exclusive_spaces"], b, c, at.name, m), at, p, w
                     ),
                 )
+            if "predominance_intensity" in metrics:
+                for label in attr.class_labels:
+                    add(
+                        "segments",
+                        f"{part}/predominance_intensity_{a}_{_slug(label)}.png",
+                        lambda p, cl=label, at=attr, b=binding, c=category, m=mode, w=where: _plot_intensity(
+                            canvas,
+                            geo,
+                            _partition(metrics["predominance_intensity"], b, c, at.name, m),
+                            cl,
+                            p,
+                            w,
+                            at.name,
+                        ),
+                    )
             if not pooled:
                 continue  # the per-group charts below already hold one panel per mode
             if "group_centred_exposure" in metrics:
@@ -1021,6 +1111,42 @@ def render_figures(
                         p,
                         ylabel="mean segment diversity encountered (bits)",
                         title=f"SegX — group-centred exposure per {at.name} group ({w}){_factor_note(settings)}",
+                    ),
+                )
+            if "intergroup_contact" in metrics:
+                add(
+                    "charts",
+                    f"{part}/intergroup_contact_{a}.png",
+                    lambda p, at=attr, b=binding, c=category, w=where: _chart_contact(
+                        canvas, _partition(metrics["intergroup_contact"], b, c, at.name), at, p, w
+                    ),
+                )
+            if "exclusive_spaces" in metrics:
+
+                def exclusive_share(p, at=attr, b=binding, c=category, w=where):
+                    df = _partition(aggregation.summaries["exclusive_spaces"], b, c, at.name)
+                    df = df[(df["layer"] == "street") & df["share_km"].notna()]
+                    return not df.empty and _chart_per_mode(
+                        canvas,
+                        {"share_km": df},
+                        at,
+                        p,
+                        ylabel="share of the street km",
+                        fmt="{:.1%}",
+                        title=f"SegX — network exclusive to each {at.name} group ({w})",
+                    )
+
+                add("charts", f"{part}/exclusive_spaces_{a}.png", exclusive_share)
+                add(
+                    "charts",
+                    f"{part}/exclusive_spaces_by_cut_{a}.png",
+                    lambda p, at=attr, b=binding, c=category, w=where: _chart_cuts(
+                        canvas,
+                        _partition(aggregation.tables.get("exclusive_spaces_by_cut"), b, c, at.name),
+                        at,
+                        settings.metrics.exclusive_spaces.min_intensity,
+                        p,
+                        w,
                     ),
                 )
             if "path_fragmentation" in metrics:

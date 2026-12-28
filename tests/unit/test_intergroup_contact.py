@@ -79,3 +79,12 @@ def test_empty_table():
     out = metric.compute(pd.DataFrame(), Settings())
     assert out.empty and {"class", "other_class", "intergroup_contact"} <= set(out.columns)
     assert metric.summarize(out, Settings()).empty
+
+
+def test_the_host_gets_the_matrix_with_null_for_an_absent_class():
+    from segx.rpc import _contact_matrices
+
+    (got,) = _contact_matrices(IntergroupContactMetric().compute(_table([(6, 2, 0)]), Settings()))
+    assert got["groups"] == list(CLASSES)
+    assert got["matrix"] == [[0.75, 0.25, 0.0], [0.75, 0.25, 0.0], [None, None, None]]
+    assert _contact_matrices(None) == []

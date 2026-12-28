@@ -153,3 +153,22 @@ def test_a_cut_two_classes_could_pass_is_refused(cut):
 def test_the_old_threshold_is_refused_instead_of_ignored():
     with pytest.raises(ValueError, match="min_intensity"):
         Settings.model_validate({"metrics": {"exclusive_lq_threshold": 2.0}})
+
+
+def test_the_host_gets_json_numbers_and_null_for_unknown_km():
+    import json
+
+    from segx.rpc import _exclusive_summary
+
+    metric, settings, out = _run("exclusive_spaces", _table(CITY))
+    got = _exclusive_summary(settings, metric.summarize(out, settings))
+    assert got["min_intensity"] == 0.9
+    assert [(r["group"], r["n_exclusive"], r["share_km"]) for r in got["rows"]] == [
+        ("low", 1, pytest.approx(1 / 6)),
+        ("high", 1, pytest.approx(0.5)),
+    ]
+    *_, bare = _run("exclusive_spaces", _table(CITY).drop(columns=["layer", "length_m"]))
+    unknown = _exclusive_summary(settings, metric.summarize(bare, settings))
+    assert unknown["rows"][0]["km"] is None
+    json.dumps([got, unknown], allow_nan=False)
+    assert _exclusive_summary(settings, None) is None

@@ -75,7 +75,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, TextIO
 
-# Importing entropy registers the P4 metrics (``diversity`` etc.) so ``describe``
+# Importing entropy registers the metrics so ``describe``
 # reports them as available — same registration side-effect the orchestrator uses.
 import segx.metrics.entropy  # noqa: E402,F401
 from segx.aggregation.mode_pool import POOLED_MODE
@@ -83,6 +83,7 @@ from segx.config import (
     DEFAULT_POI_PRESETS,
     CrossModeConfig,
     DemographicSchema,
+    ExclusiveSpacesConfig,
     NetworkExtentConfig,
     ODColumnMapping,
     Settings,
@@ -93,6 +94,7 @@ from segx.errors import OperationCancelled, SegXError
 from segx.io.demographics import class_columns_for
 from segx.io.inspect import inspect_layer, layer_preview, od_modes
 from segx.io.writers import build_provenance
+from segx.metrics.intergroup_contact import contact_matrix
 from segx.metrics.registry import available_metrics, get_metric
 from segx.network.builder import osm_snapshot_date
 from segx.network.registry import KNOWN_MODES
@@ -339,6 +341,7 @@ def _describe() -> dict[str, Any]:
             "default_factor": CrossModeConfig().factor,
             "factor_metrics": ["group_centred_exposure"],
         },
+        "exclusive_spaces": {"default_min_intensity": ExclusiveSpacesConfig().min_intensity},
         "poi_presets": {name: {"tags": tags} for name, tags in DEFAULT_POI_PRESETS.items()},
         "demographics_default": {
             "attribute_source": default_schema.attribute_source,
@@ -430,6 +433,44 @@ def _diversity_summary(diversity) -> dict[str, Any]:
     return out
 
 
+def _number(value) -> float | None:
+    """A JSON number, or ``None`` for an undefined one (JSON has no NaN)."""
+    return float(value) if math.isfinite(value) else None
+
+
+def _exclusive_summary(settings: Settings, summary) -> dict[str, Any] | None:
+    if summary is None:
+        return None
+    rows = [
+        {
+            **{key: str(row[key]) for key in ("mode", "category", "binding", "attribute", "layer")},
+            "group": str(row["class"]),
+            "n_exclusive": int(row["n_exclusive"]),
+            "n_segments": int(row["n_segments"]),
+            **{key: _number(row[key]) for key in ("km_exclusive", "km", "share_km")},
+        }
+        for row in summary.to_dict(orient="records")
+    ]
+    return {"min_intensity": settings.metrics.exclusive_spaces.min_intensity, "rows": rows}
+
+
+def _contact_matrices(contact) -> list[dict[str, Any]]:
+    if contact is None or contact.empty:
+        return []
+    out = []
+    keys = ["mode", "category", "binding", "attribute"]
+    for values, sub in contact.groupby(keys, sort=False):
+        matrix = contact_matrix(sub)
+        out.append(
+            {
+                **{key: str(value) for key, value in zip(keys, values, strict=True)},
+                "groups": [str(label) for label in matrix.index],
+                "matrix": [[_number(value) for value in row] for row in matrix.to_numpy(dtype=float)],
+            }
+        )
+    return out
+
+
 def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
     """The JSON reply for a finished run: counts, audits, provenance, artifacts.
 
@@ -472,6 +513,8 @@ def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
             "ok": conservation_ok,
         },
         "diversity": _diversity_summary(aggregation.metrics.get("volume_weighted_social_diversity")),
+        "exclusive_spaces": _exclusive_summary(settings, aggregation.summaries.get("exclusive_spaces")),
+        "intergroup_contact": _contact_matrices(aggregation.metrics.get("intergroup_contact")),
         # P7.5. `null` is the ordinary case, not a failure: the analysis needs
         # per-class counts on each OD flow, which most inputs do not carry.
         "od_spread": (

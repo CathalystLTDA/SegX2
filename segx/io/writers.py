@@ -75,6 +75,9 @@ COLUMNS_TABLE = "segx_columns"
 OD_SPREAD_BY_ORIGIN_CSV = "od_spread_by_origin.csv"
 OD_SPREAD_OVERLAP_BY_ORIGIN_CSV = "od_spread_overlap_by_origin.csv"
 
+#: Changes when a metric keeps its name but not its formula (reports/metric-formulas.md).
+METRIC_FORMULAS_VERSION = "2026-12"
+
 #: Excel's hard limit on a sheet name.
 _SHEET_NAME_MAX = 31
 _SHEET_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
@@ -205,6 +208,13 @@ def build_provenance(
         }
         if "group_centred_exposure" in stats.get("metrics_enabled", [])
         else None,
+        # `intergroup_contact` kept its name under another formula, so two files can
+        # only be told apart by this stamp (absent before 2026-12-28).
+        "metric_formulas": {
+            "version": METRIC_FORMULAS_VERSION,
+            "city_reference": "share of the trips",
+            "exclusive_spaces_min_intensity": settings.metrics.exclusive_spaces.min_intensity,
+        },
         # Pooled and per-purpose runs differ in every number but look alike.
         "od_purposes": stats.get("od_purposes"),
         "od_scope": stats.get("od_scope"),

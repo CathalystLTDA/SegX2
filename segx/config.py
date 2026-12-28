@@ -827,7 +827,7 @@ class CrossModeConfig(BaseModel):
 
     A pedestrian and a bus passenger on the same street are co-present — less
     than two pedestrians are, if one wants to say so: ``factor`` is that discount.
-    It is a parameter of the ``exposure`` metric only: it changes no graph, no route
+    It is a parameter of the ``group_centred_exposure`` metric only: it changes no graph, no route
     and no cache key, and the per-street metrics always count every mode at 1 (a
     street has no observer to discount for). See :mod:`segx.metrics.exposure`.
 
@@ -853,7 +853,7 @@ class CrossModeConfig(BaseModel):
     factor: float = Field(
         default=1.0,
         description=(
-            "Weight of the people travelling by another mode on the same street, in `exposure` only. "
+            "Weight of the people travelling by another mode on the same street, in `group_centred_exposure` only. "
             "1 = every mode counts the same; 0 = the modes never meet."
         ),
     )

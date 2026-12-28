@@ -101,6 +101,41 @@ export interface NetworkInfo {
   extent: NetworkExtentOptions;
 }
 
+/** The cut of ``exclusive_spaces`` (``metrics.exclusive_spaces.min_intensity``): above 0.5, up to 1. */
+export interface ExclusiveSpacesInfo {
+  default_min_intensity: number;
+}
+
+/** The network exclusive to one class, in one partition and layer. */
+export interface ExclusiveSpacesRow {
+  mode: string;
+  category: string;
+  binding: string;
+  attribute: string;
+  layer: string;
+  group: string;
+  n_exclusive: number;
+  n_segments: number;
+  km_exclusive: number | null;
+  km: number | null;
+  share_km: number | null;
+}
+
+export interface ExclusiveSpacesSummary {
+  min_intensity: number;
+  rows: ExclusiveSpacesRow[];
+}
+
+/** ``intergroup_contact`` of one partition: ``matrix[i][j]`` = how much ``groups[i]`` meets ``groups[j]``. */
+export interface ContactMatrix {
+  mode: string;
+  category: string;
+  binding: string;
+  attribute: string;
+  groups: string[];
+  matrix: ((number | null)[])[];
+}
+
 /** One POI category: an OSMnx/QuackOSM-style tag filter. */
 export interface PoiPreset {
   tags: Record<string, unknown>;
@@ -224,6 +259,7 @@ export interface DescribeResult {
   pipeline_stages: string[];
   metrics: MetricInfo[];
   network: NetworkInfo;
+  exclusive_spaces: ExclusiveSpacesInfo;
   travel_modes: TravelModesInfo;
   poi_presets: Record<string, PoiPreset>;
   demographics_default: DemographicsDefault;
@@ -386,6 +422,8 @@ export interface RunResult {
   reachability: Record<string, BindingReachability | SnappingAudit>;
   conservation: Conservation;
   diversity: Record<string, DiversityStat>;
+  exclusive_spaces: ExclusiveSpacesSummary | null;
+  intergroup_contact: ContactMatrix[];
   od_spread: Record<string, unknown> | null;
   provenance: Record<string, unknown>;
   write_stats: WriteStats;

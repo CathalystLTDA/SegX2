@@ -62,24 +62,22 @@ binding (`od`, `nearest`, `catchment`).
 | identification | `mode`, `category`, `binding`, `u`, `v`, `key` | `walk`, `commute`, `od`, … |
 | segment properties | `layer`, `corridor`, `length_m`, `n_paths` | `n_paths` = trajectories passing there (line thickness) |
 | mass per class | `{attribute}_{class}` | `income_low`, `income_mid`, `income_high` |
-| per-segment metrics | `{metric}_{attribute}` | `diversity_income`, `experienced_segregation_income`, `intergroup_contact_income` |
-| multi-value metrics | `{metric}_{value}_{attribute}` | `dominant_trajectories_dominance_income`, `segregated_trajectories_lq_income`, `segregated_trajectories_exclusive_income` |
+| per-segment metrics | `{metric}_{attribute}` | `social_diversity_income`, `mobility_segregation_income`, `predominant_group_income` |
+| one value per class | `{metric}_{attribute}_{class}` | `predominance_intensity_income_low` |
+| several values per class | `{metric}_{value}_{attribute}_{class}` | `exclusive_spaces_ex_income_low`, `exclusive_spaces_exclusive_income_low` |
 
-The two measures that name a "dominant class" are written under distinct names, because they
-**are not the same computation**: `dominant_trajectories_dominant_class_*` is the class with the
-most people on the segment; `segregated_trajectories_dominant_class_*` is the class with the
-highest location quotient.
+A metric with a value per class gets a column per class, so a street is always one row.
 
 The `segx_columns` table, inside the file itself, documents every column (which metric it comes
 from, which attribute, which class). Names are generated from the configuration: a demographic
 schema with race or age band produces the matching columns with no code change.
 
 **Empty is not zero.** A segment with no value for a metric is left blank (`NULL`), never `0`.
-In experienced segregation, for example, `0` means "perfect mixing", not "no data".
+In mobility segregation, for example, `0` means "perfect mixing", not "no data".
 
 ### 3.3 Measures that are not per segment
 
-Social exposure and fragmentation are **one value per group**, not per
+Group-centred exposure, the contact matrix and fragmentation are **one value per group**, not per
 segment. They therefore are not map columns: they are in the spreadsheet (§4).
 
 ---
@@ -90,8 +88,9 @@ segment. They therefore are not map columns: they are in the spreadsheet (§4).
 |---|---|
 | `metadata` | the provenance (§5) |
 | `columns` | the GeoPackage column dictionary |
-| `diversity`, `experienced_segregation`, `intergroup_contact`, `dominant_trajectories`, `segregated_trajectories` | each per-segment metric's network indicator, per mode |
-| `exposure`, `path_fragmentation` | the per-group table, and next to it (`*_summary`) the summary |
+| `social_diversity`, `volume_weighted_social_diversity`, `mobility_segregation`, `predominant_group`, `predominance_intensity`, `exclusive_spaces` | each per-segment metric's network indicator, per mode |
+| `intergroup_contact_matrix`, `exclusive_spaces_by_cut` | the contact matrix laid out as one; the exclusive network at cuts from 0.50 to 1.00 |
+| `group_centred_exposure`, `path_fragmentation` | the per-group table, and next to it (`*_summary`) the summary |
 | `od_spread_summary`, `od_spread_overlap` | destinations per class and overlap between classes (see [P7.5-od-destination-spread.md](P7.5-od-destination-spread.md)) |
 | `audit_conservation` | people emitted = deposited + unrouted; the balance must be 0 |
 | `audit_counts`, `audit_partitions` | how many segments and trajectories, in which combinations |
