@@ -20,7 +20,7 @@ from __future__ import annotations
 import dataclasses
 import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -582,6 +582,8 @@ class AggregationResult:
     summaries: dict[str, pd.DataFrame]
     ledger: WeightLedger
     stats: dict
+    #: extra workbook tables a metric offers (``Metric.tables``), by sheet name
+    tables: dict[str, pd.DataFrame] = field(default_factory=dict)
     path_table: pd.DataFrame | None = None
     mode_table: pd.DataFrame | None = None
     #: Task E3, ``network.extent.report_outside = "separate"``: the segments
@@ -1040,12 +1042,15 @@ def aggregate(
     extra_frames: dict[str, pd.DataFrame | None] = {"path_table": path_table, "mode_table": mode_table}
     metrics: dict[str, pd.DataFrame] = {}
     summaries: dict[str, pd.DataFrame] = {}
+    tables: dict[str, pd.DataFrame] = {}
     for name in metric_names:
         metric = get_metric(name)()
         extras = {key: extra_frames[key] for key in metric.requires}
         per_segment = metric.compute(edge_table, settings, **extras)
         metrics[name] = per_segment
         summaries[name] = metric.summarize(per_segment, settings)
+        if not per_segment.empty:
+            tables.update(metric.tables(per_segment, settings))
 
     region: RegionAggregation | None = None
     if region_table is not None:
@@ -1110,6 +1115,7 @@ def aggregate(
         edge_table=edge_table,
         metrics=metrics,
         summaries=summaries,
+        tables=tables,
         ledger=ledger,
         stats=stats,
         path_table=path_table,

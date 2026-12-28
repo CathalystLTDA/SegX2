@@ -91,8 +91,8 @@ access_mode = "walk"             # nearest / catchment bindings are pedestrian a
 # --- Segregation metrics ------------------------------------------------------
 # Every registered metric runs unless switched off here, by registry name:
 # social_diversity, volume_weighted_social_diversity, mobility_segregation,
-# predominant_group, segregated_trajectories, group_centred_exposure,
-# intergroup_contact, path_fragmentation.
+# predominant_group, predominance_intensity, exclusive_spaces,
+# group_centred_exposure, intergroup_contact, path_fragmentation.
 # `disabled` is applied after `enabled` (None = all). Turning `path_fragmentation`
 # off also skips the per-path rasterisation, the costly part of aggregation.
 # Every metric pools the travel modes; `separate_modes` also reports the ones named.

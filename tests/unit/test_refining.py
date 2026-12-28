@@ -72,6 +72,7 @@ def test_social_diversity_and_its_volume_weighted_version():
         ("experienced_segregation", "mobility_segregation"),
         ("exposure", "group_centred_exposure"),
         ("dominant_trajectories", "predominant_group"),
+        ("segregated_trajectories", "exclusive_spaces"),
     ],
 )
 def test_an_old_metric_name_is_refused_with_the_new_one(old, new):
@@ -109,6 +110,7 @@ def test_both_metrics_registered():
         "intergroup_contact",
         "group_centred_exposure",
         "predominant_group",
-        "segregated_trajectories",
+        "predominance_intensity",
+        "exclusive_spaces",
     ):
         assert name in available_metrics()

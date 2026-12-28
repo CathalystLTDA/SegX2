@@ -430,7 +430,7 @@ def test_describe_documents_every_registered_metric():
     metrics = rpc._describe()["metrics"]
     registered = [m for m in metrics if m["available"]]
 
-    assert len(registered) == 8
+    assert len(registered) == 9
     for m in registered:
         assert m["description"].strip(), m["name"]
         assert m["formula"].strip(), m["name"]

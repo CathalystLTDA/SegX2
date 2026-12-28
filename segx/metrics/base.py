@@ -31,7 +31,7 @@ class Metric(abc.ABC):
     #: the per-segment value column :meth:`summarize` averages into a
     #: network-wide indicator. Defaults to ``name`` (the convention: a per-segment
     #: metric names its value column after itself). Override when the frame's value
-    #: lives under a different column (``segregated_trajectories`` → ``lq``).
+    #: lives under a different column.
     value_column: str = ""
 
     #: Extra frames this metric needs *besides* the edge table, passed to
@@ -69,6 +69,13 @@ class Metric(abc.ABC):
         if per_segment.empty:
             return pd.DataFrame(columns=[*keys, col])
         return per_segment.groupby(keys, sort=False)[col].mean().reset_index()
+
+    def tables(self, per_segment, settings: Settings):  # noqa: ARG002
+        """Extra tables for the workbook, by sheet name (e.g. a sensitivity curve).
+
+        Never called with an empty *per_segment*. Default: none.
+        """
+        return {}
 
     def __repr__(self) -> str:  # pragma: no cover - cosmetic
         return f"<Metric {self.name!r}>"

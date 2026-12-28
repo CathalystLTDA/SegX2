@@ -251,24 +251,26 @@ def _is_segment_frame(frame: pd.DataFrame) -> bool:
 
 
 def _metric_value_columns(frame: pd.DataFrame) -> list[str]:
-    return [c for c in frame.columns if c not in (*SEGMENT_KEYS, *PASSTHROUGH_COLUMNS, "attribute")]
+    return [c for c in frame.columns if c not in (*SEGMENT_KEYS, *PASSTHROUGH_COLUMNS, "attribute", "class")]
 
 
-def _metric_column_name(metric: str, value_col: str, attribute: str) -> str:
-    """``social_diversity_income``; ``segregated_trajectories_lq_income``.
+def _metric_column_name(metric: str, value_col: str, attribute: str, label: str | None = None) -> str:
+    """``social_diversity_income``; ``exclusive_spaces_ex_income_low`` with a value per class.
 
     The metric prefix is dropped only when the value column *is* the metric's
     name. Prefixing everything else keeps two metrics' columns apart.
     """
     base = value_col if value_col == metric else f"{metric}_{value_col}"
-    return f"{base}_{_slug(attribute)}"
+    name = f"{base}_{_slug(attribute)}"
+    return name if label is None else f"{name}_{_slug(label)}"
 
 
 def segment_table(edge_table: pd.DataFrame, metrics: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The wide per-segment frame (no geometry yet) and its column dictionary.
 
     One row per :data:`SEGMENT_KEYS`. Mass is pivoted on ``(attribute, class)``;
-    each per-segment metric is pivoted on ``attribute``. Merges are left joins on
+    each per-segment metric is pivoted on ``attribute``, and on ``class`` too when
+    it has a value per class. Merges are left joins on
     the edge table, so a segment a metric reports as ``NaN`` stays ``NaN`` and a
     segment a metric omitted is ``NaN`` too — never ``0`` (invariant #2).
     """
@@ -303,8 +305,15 @@ def segment_table(edge_table: pd.DataFrame, metrics: dict[str, pd.DataFrame]) ->
         if not _is_segment_frame(frame) or frame.empty:
             continue
         value_cols = _metric_value_columns(frame)
-        for attribute, sub in frame.groupby("attribute", sort=False):
-            renamed = {c: _metric_column_name(metric, c, str(attribute)) for c in value_cols}
+        # A frame with a row per class would repeat the street once for each: one
+        # block of columns per class instead.
+        per_class = "class" in frame.columns
+        for group, sub in frame.groupby(["attribute", "class"] if per_class else ["attribute"], sort=False):
+            attribute, label = group if per_class else (*group, None)
+            renamed = {
+                c: _metric_column_name(metric, c, str(attribute), None if label is None else str(label))
+                for c in value_cols
+            }
             part = sub[[*keys, *value_cols]].rename(columns=renamed)
             wide = wide.merge(part, on=keys, how="left")
             doc.extend(
@@ -314,7 +323,7 @@ def segment_table(edge_table: pd.DataFrame, metrics: dict[str, pd.DataFrame]) ->
                     "metric": metric,
                     "source": c,
                     "attribute": attribute,
-                    "class": None,
+                    "class": label,
                 }
                 for c in value_cols
             )
@@ -485,6 +494,8 @@ def workbook_sheets(
         sheets.append((metric, frame))
         if summary is not None and not summary.equals(frame):
             sheets.append((f"{metric}_summary", summary))
+
+    sheets.extend(getattr(aggregation, "tables", {}).items())
 
     if od_spread is not None:
         sheets.append(("od_spread_summary", od_spread.summary))

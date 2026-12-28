@@ -96,7 +96,15 @@ def test_per_segment_metric_values_round_trip(written) -> None:
     assert "predominant_group_race" in segments.columns
     # the lengths a metric carries for its summary are the segment's own column, once
     assert [c for c in segments.columns if "length_m" in c] == ["length_m"]
-    assert "segregated_trajectories_dominant_class_race" in segments.columns
+    # a metric with a value per class: one column each, and still one row per street
+    intensity = aggregation.metrics["predominance_intensity"]
+    for label in ("a", "b"):
+        expected = intensity[intensity["class"] == label].set_index(list(SEGMENT_KEYS))["predominance_intensity"]
+        assert segments.loc[expected.index, f"predominance_intensity_race_{label}"].to_numpy() == pytest.approx(
+            expected.to_numpy(), nan_ok=True
+        )
+        assert f"exclusive_spaces_exclusive_race_{label}" in segments.columns
+    assert len(segments) == aggregation.stats["n_segments"]
 
 
 def test_provenance_is_in_both_files(written) -> None:
@@ -140,6 +148,7 @@ def test_workbook_carries_summaries_group_tables_and_audits(written) -> None:
     assert "group_centred_exposure_summary" in sheets
     conservation = dict(zip(sheets["audit_conservation"]["key"], sheets["audit_conservation"]["value"], strict=True))
     assert conservation["balance"] == pytest.approx(0.0)
+    assert "exclusive_spaces" in sheets and "exclusive_spaces_by_cut" in sheets
     assert conservation["emitted"] == pytest.approx(aggregation.ledger.emitted)
     assert "audit_fragmentation" in sheets and "audit_cross_mode_sets" in sheets
 

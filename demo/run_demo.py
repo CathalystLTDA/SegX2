@@ -1518,11 +1518,10 @@ def _plot_segment_scalar(
     print(f"map written to {out_path}")
 
 
-def _plot_segregated_segments(state, aggregation, settings: Settings, out_path: Path, *, binding: str = "od") -> None:
-    """Map: the **most exclusive segments** — the P5 `segregated_trajectories`
-    metric. Non-exclusive segments are drawn faint; segments whose dominant group's
-    location quotient ``LQ ≥ exclusive_lq_threshold`` are highlighted, coloured by
-    that group ("most exclusive trajectories")."""
+def _plot_exclusive_spaces(state, aggregation, settings: Settings, out_path: Path, *, binding: str = "od") -> None:
+    """Map: the **most exclusive segments** — the `exclusive_spaces`
+    metric. Non-exclusive segments are drawn faint; segments whose intensity
+    ``EX`` reaches the cut for a group are highlighted in its colour."""
     try:
         import matplotlib.pyplot as plt
         from matplotlib.collections import LineCollection
@@ -1531,24 +1530,26 @@ def _plot_segregated_segments(state, aggregation, settings: Settings, out_path: 
         print("matplotlib not installed — skipping map. Run `uv sync --group demo`.")
         return
 
-    attr, _modes, df = _metric_frame(aggregation, settings, "segregated_trajectories", binding)
+    attr, _modes, df = _metric_frame(aggregation, settings, "exclusive_spaces", binding)
     if df.empty:
-        print(f"no {binding} segments for segregated_trajectories — skipping map.")
+        print(f"no {binding} segments for exclusive_spaces — skipping map.")
         return
     graph = _backdrop_graph(state, settings)
     classes = settings.demographics.attributes[0].class_labels
-    threshold = settings.metrics.exclusive_lq_threshold
+    threshold = settings.metrics.exclusive_spaces.min_intensity
 
     faint, hot, hot_colours, counts = [], [], [], {c: 0 for c in classes}
-    for _, r in df.iterrows():
+    # one row per (segment, class): keep the class a segment is exclusive to, if any
+    owned = df.assign(owner=df["class"].astype(str).where(df["exclusive"].astype(bool)))
+    for _, r in owned.groupby(["mode", "u", "v", "key"], sort=False)["owner"].first().reset_index().iterrows():
         xy = _edge_xy_any(state, str(r["mode"]), r["u"], r["v"], r["key"])
         if xy is None:
             continue
         seg = list(zip(*xy, strict=False))
-        if bool(r["exclusive"]) and r["dominant_class"] in CLASS_COLOUR:
+        if r["owner"] in CLASS_COLOUR:
             hot.append(seg)
-            hot_colours.append(CLASS_COLOUR[str(r["dominant_class"])])
-            counts[str(r["dominant_class"])] += 1
+            hot_colours.append(CLASS_COLOUR[str(r["owner"])])
+            counts[str(r["owner"])] += 1
         else:
             faint.append(seg)
 
@@ -1561,7 +1562,7 @@ def _plot_segregated_segments(state, aggregation, settings: Settings, out_path: 
     ax.legend(handles=handles, loc="upper right", fontsize=8, framealpha=0.9, title=f"exclusive to {attr} group")
     ax.set_title(
         f"SegX — most exclusive segments ({binding}, {attr})\n"
-        f"P5: {n_exclusive} segments with dominant-group LQ ≥ {threshold:g} (over-represented vs. the city)"
+        f"{n_exclusive} segments with EX ≥ {threshold:g} (relative to the city)"
     )
     ax.set_aspect("equal")
     ax.autoscale()
@@ -1735,14 +1736,14 @@ def _print_p5_summary(aggregation, settings: Settings, *, binding: str = "od") -
             print(f"    {str(mode):10s} {parts}")
 
     # segregated — count of exclusive segments per dominant group, per mode
-    seg = _filtered(s.get("segregated_trajectories"))
+    seg = _filtered(s.get("exclusive_spaces"))
     if seg is not None:
-        thr = settings.metrics.exclusive_lq_threshold
+        thr = settings.metrics.exclusive_spaces.min_intensity
         total = int(seg["n_exclusive"].sum())
-        print(f"  exclusive segments (LQ>={thr:g})         : {total}")
+        print(f"  exclusive segments (EX>={thr:g})         : {total}")
         for mode in dict.fromkeys(seg["mode"]):
             by_group = "  ".join(
-                f"{row['dominant_class']}={int(row['n_exclusive'])}"
+                f"{row['class']}={int(row['n_exclusive'])}"
                 for _, row in seg[seg["mode"] == mode].iterrows()
                 if int(row["n_exclusive"]) > 0
             )
@@ -1754,10 +1755,12 @@ def _print_p5_summary(aggregation, settings: Settings, *, binding: str = "od") -
 def _export_p5_tables(aggregation, settings: Settings, tables_dir: Path) -> None:
     """Write every P5 metric's per-segment frame + its network-wide summary as CSV."""
     p5 = [
+        "social_diversity",
+        "predominance_intensity",
         "mobility_segregation",
         "intergroup_contact",
         "predominant_group",
-        "segregated_trajectories",
+        "exclusive_spaces",
         "group_centred_exposure",
     ]
     for name in p5:
@@ -2493,8 +2496,8 @@ def main() -> None:
                 "P5: chance two people on the segment differ in group"
             ),
         )
-    if on("segregated_trajectories"):
-        _plot_segregated_segments(state, aggregation, settings, out["segments"] / "segregated_segments.png")
+    if on("exclusive_spaces"):
+        _plot_exclusive_spaces(state, aggregation, settings, out["segments"] / "exclusive_spaces.png")
     if on("group_centred_exposure"):
         _chart_exposure_by_group(aggregation, settings, out["charts"] / "exposure_by_group.png")
     _export_p5_tables(aggregation, settings, out["tables"])

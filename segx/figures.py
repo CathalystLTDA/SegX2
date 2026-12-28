@@ -647,15 +647,18 @@ def _plot_predominant(canvas, geo, edge_part, attr, out: Path, where: str) -> di
     return counts
 
 
-def _plot_segregated(canvas, geo, df, attr, out: Path, where: str) -> bool:
+def _plot_exclusive(canvas, geo, df, attr, out: Path, where: str) -> bool:
+    df = df[df["share"].notna()]
     if df.empty:
         return False
     colours = class_colours(attr.class_labels)
-    segs, rows = _segment_lines(geo, df)
-    exclusive = df["exclusive"].fillna(False).astype(bool).to_numpy()
-    dom = df["dominant_class"].astype(str).to_numpy()
-    faint = [segs[k] for k, r in enumerate(rows) if not exclusive[r]]
-    hot = [(segs[k], dom[r]) for k, r in enumerate(rows) if exclusive[r]]
+    # one row per street: at most one class is flagged (the cut is above 0.5)
+    df = df.assign(owner=df["class"].astype(str).where(df["exclusive"].astype(bool)))
+    streets = df.groupby(["mode", "u", "v", "key"], sort=False)["owner"].first().reset_index()
+    segs, rows = _segment_lines(geo, streets)
+    owner = streets["owner"].to_numpy(dtype=object)
+    faint = [segs[k] for k, r in enumerate(rows) if not isinstance(owner[r], str)]
+    hot = [(segs[k], owner[r]) for k, r in enumerate(rows) if isinstance(owner[r], str)]
     counts = {c: sum(1 for _, d in hot if d == c) for c in attr.class_labels}
     with canvas.figure(out) as (_fig, ax):
         ax.add_collection(_lines(faint, "#888888", width=0.7, alpha=0.45))
@@ -668,10 +671,10 @@ def _plot_segregated(canvas, geo, df, attr, out: Path, where: str) -> bool:
             [_line_handle(colours[c], f"{c} ({counts[c]:,})") for c in attr.class_labels],
             title=f"exclusive to {attr.name} group",
         )
-        thr = canvas.settings.metrics.exclusive_lq_threshold
+        cut = canvas.settings.metrics.exclusive_spaces.min_intensity
         ax.set_title(
-            f"SegX — most exclusive segments ({where}, {attr.name})\n"
-            f"{len(hot):,} segments with dominant-group LQ ≥ {thr:g}"
+            f"SegX — exclusive spaces ({where}, {attr.name})\n"
+            f"{len(hot):,} segments with EX ≥ {cut:g}: the other groups are {cut:.0%} below their share of the city"
         )
     return True
 
@@ -769,10 +772,11 @@ def _chart_per_mode(canvas, frames: dict[str, Any], attr, out: Path, *, ylabel: 
 
 _P5_METRICS = (
     "social_diversity",
+    "predominance_intensity",
     "mobility_segregation",
     "intergroup_contact",
     "predominant_group",
-    "segregated_trajectories",
+    "exclusive_spaces",
     "group_centred_exposure",
 )
 
@@ -1009,12 +1013,12 @@ def render_figures(
                         vmax=1.0,
                     ),
                 )
-            if "segregated_trajectories" in metrics:
+            if "exclusive_spaces" in metrics:
                 add(
                     "segments",
-                    f"{part}/segregated_segments_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, m=mode, w=where: _plot_segregated(
-                        canvas, geo, _partition(metrics["segregated_trajectories"], b, c, at.name, m), at, p, w
+                    f"{part}/exclusive_spaces_{a}.png",
+                    lambda p, at=attr, b=binding, c=category, m=mode, w=where: _plot_exclusive(
+                        canvas, geo, _partition(metrics["exclusive_spaces"], b, c, at.name, m), at, p, w
                     ),
                 )
             if not pooled:
