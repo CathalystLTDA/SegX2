@@ -430,11 +430,11 @@ def test_describe_documents_every_registered_metric():
     metrics = rpc._describe()["metrics"]
     registered = [m for m in metrics if m["available"]]
 
-    assert len(registered) == 7
+    assert len(registered) == 8
     for m in registered:
         assert m["description"].strip(), m["name"]
         assert m["formula"].strip(), m["name"]
-    diversity = next(m for m in registered if m["name"] == "diversity")
+    diversity = next(m for m in registered if m["name"] == "volume_weighted_social_diversity")
     assert diversity["formula"].startswith("D(s) = ")
 
 

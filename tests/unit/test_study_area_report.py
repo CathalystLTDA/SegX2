@@ -118,7 +118,7 @@ def test_drop_reports_only_segments_touching_the_study_area(tmp_path) -> None:
     assert math.isclose(led.emitted, led.deposited + led.unreachable, rel_tol=1e-9)
     assert math.isclose(report["mass_inside"] + report["mass_outside"], agg.stats["edge_mass_total"], rel_tol=1e-9)
     # metrics are about the city only
-    dv = agg.metrics["diversity"]
+    dv = agg.metrics["volume_weighted_social_diversity"]
     assert not ((dv["u"] == 3) & (dv["v"] == 4)).any()
     assert not (tmp_path / "out" / "segments_region.gpkg").exists()
     assert run.routing.stats["snapping"]["od_endpoints_over_tolerance"] == {"inside_study": 0, "outside_study": 0}

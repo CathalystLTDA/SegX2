@@ -99,9 +99,9 @@ from segx.network.registry import KNOWN_MODES
 from segx.orchestrator import PIPELINE_STAGES, RunResult, run_pipeline
 from segx.progress import ProgressEvent
 
-#: Segregation metrics (P5) that aren't registered yet; the
-#: app shows them disabled with a reason instead of assuming they exist.
-_PLANNED_METRICS = ("exposure", "segregated_trajectories", "dominant_trajectories")
+#: Metrics announced but not registered yet (none today); the app shows them
+#: disabled with a reason instead of assuming they exist.
+_PLANNED_METRICS: tuple[str, ...] = ()
 
 #: Stages only present when OD pairs are supplied.
 _OD_ONLY_STAGES = frozenset({"load_od_pairs", "analyse_od_spread", "route_od_pairs"})
@@ -337,7 +337,7 @@ def _describe() -> dict[str, Any]:
         "travel_modes": {
             "modes": sorted(KNOWN_MODES),
             "default_factor": CrossModeConfig().factor,
-            "factor_metrics": ["exposure"],
+            "factor_metrics": ["group_centred_exposure"],
         },
         "poi_presets": {name: {"tags": tags} for name, tags in DEFAULT_POI_PRESETS.items()},
         "demographics_default": {
@@ -419,7 +419,7 @@ def _diversity_summary(diversity) -> dict[str, Any]:
         return {}
     out: dict[str, Any] = {}
     for binding, sub in diversity[diversity["mode"] == POOLED_MODE].groupby("binding"):
-        values = sub["diversity"].dropna()
+        values = sub["volume_weighted_social_diversity"].dropna()
         if len(values):
             out[str(binding)] = {
                 "n": int(len(values)),
@@ -471,7 +471,7 @@ def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
             "unreachable": float(led.unreachable),
             "ok": conservation_ok,
         },
-        "diversity": _diversity_summary(aggregation.metrics.get("diversity")),
+        "diversity": _diversity_summary(aggregation.metrics.get("volume_weighted_social_diversity")),
         # P7.5. `null` is the ordinary case, not a failure: the analysis needs
         # per-class counts on each OD flow, which most inputs do not carry.
         "od_spread": (

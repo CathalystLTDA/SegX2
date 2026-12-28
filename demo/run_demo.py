@@ -1221,7 +1221,7 @@ def _backdrop_graph(state, settings: Settings):
 
 def _print_p4_summary(aggregation) -> None:
     """Console summary of the P4 aggregation + diversity + conservation."""
-    dv = aggregation.metrics["diversity"]
+    dv = aggregation.metrics["volume_weighted_social_diversity"]
     print("\n" + "=" * 64)
     print("P4 - per-segment aggregation + diversity (Netto 2018)")
     print("=" * 64)
@@ -1234,7 +1234,7 @@ def _print_p4_summary(aggregation) -> None:
         f"unreachable={led.unreachable:.0f}  -> {ok}"
     )
     if not dv.empty:
-        od = dv[dv["binding"] == "od"]["diversity"].dropna()
+        od = dv[dv["binding"] == "od"]["volume_weighted_social_diversity"].dropna()
         if len(od):
             print(f"  OD segment diversity   : min={od.min():.2f} mean={od.mean():.2f} max={od.max():.2f}")
     print("=" * 64 + "\n")
@@ -1261,7 +1261,7 @@ def _segment_partition(aggregation, settings: Settings, binding: str):
     )
     # `None` when `diversity` is switched off — the dominant-class map only needs
     # the masses, so it must not fail on a metric it never reads.
-    dv = aggregation.metrics.get("diversity")
+    dv = aggregation.metrics.get("volume_weighted_social_diversity")
     if dv is not None:
         dv = dv[(dv["binding"] == binding) & (dv["attribute"] == attr)]
     return attr, modes, wide, dv
@@ -1338,7 +1338,7 @@ def _plot_diversity_segments(state, aggregation, settings: Settings, out_path: P
         print(f"no {binding} segments — skipping diversity map.")
         return
     graph = _backdrop_graph(state, settings)
-    values = dv["diversity"].to_numpy(dtype=float)
+    values = dv["volume_weighted_social_diversity"].to_numpy(dtype=float)
     vmax = float(np.nanpercentile(values, 97)) or 1.0  # clip a few outliers for contrast
     norm = Normalize(vmin=0.0, vmax=vmax)
     cmap = plt.get_cmap("YlOrRd")
@@ -1349,7 +1349,7 @@ def _plot_diversity_segments(state, aggregation, settings: Settings, out_path: P
         if xy is None:
             continue
         lines.append(list(zip(*xy, strict=False)))
-        colours.append(cmap(norm(min(float(r["diversity"]), vmax))))
+        colours.append(cmap(norm(min(float(r["volume_weighted_social_diversity"]), vmax))))
 
     fig, ax = plt.subplots(figsize=(11, 11))
     _draw_network(ax, graph)
@@ -1375,7 +1375,7 @@ def _chart_diversity_distribution(aggregation, settings: Settings, out_path: Pat
     except ImportError:
         return
     _, _, _, dv = _segment_partition(aggregation, settings, binding)
-    vals = dv["diversity"].dropna()
+    vals = dv["volume_weighted_social_diversity"].dropna()
     if vals.empty:
         return
     fig, ax = plt.subplots(figsize=(9, 5))
@@ -1416,13 +1416,16 @@ def _chart_dominant_counts(counts: dict, settings: Settings, out_path: Path) -> 
 
 def _export_tables(aggregation, settings: Settings, tables_dir: Path) -> None:
     """Write the P4 metric outputs as CSV for downstream inspection."""
-    aggregation.metrics["diversity"].to_csv(tables_dir / "diversity_by_segment.csv", index=False)
+    aggregation.metrics["volume_weighted_social_diversity"].to_csv(tables_dir / "diversity_by_segment.csv", index=False)
     # per-partition summary: segment count + mean diversity
-    dv = aggregation.metrics["diversity"]
+    dv = aggregation.metrics["volume_weighted_social_diversity"]
     if not dv.empty:
         summary = (
             dv.groupby(["mode", "category", "binding"])
-            .agg(n_segments=("diversity", "size"), mean_diversity=("diversity", "mean"))
+            .agg(
+                n_segments=("volume_weighted_social_diversity", "size"),
+                mean_diversity=("volume_weighted_social_diversity", "mean"),
+            )
             .reset_index()
         )
         summary.to_csv(tables_dir / "partition_summary.csv", index=False)
@@ -1515,62 +1518,6 @@ def _plot_segment_scalar(
     print(f"map written to {out_path}")
 
 
-def _plot_dominant_trajectories(state, aggregation, settings: Settings, out_path: Path, *, binding: str = "od") -> None:
-    """Map: dominant group per segment **weighted by dominance** ``1 − h_norm`` —
-    the P5 `dominant_trajectories` metric ("Dynamic segregation").
-    Unlike the P4 `dominant_income.png` (which just colours by the winner), here the
-    line's **opacity** encodes how sharply that group dominates: a 33/33/34 segment
-    is near-invisible, a 0/0/100 one is solid."""
-    try:
-        import matplotlib.pyplot as plt
-        import numpy as np
-        from matplotlib.collections import LineCollection
-        from matplotlib.colors import to_rgba
-        from matplotlib.lines import Line2D
-    except ImportError:
-        print("matplotlib not installed — skipping map. Run `uv sync --group demo`.")
-        return
-
-    attr, _modes, df = _metric_frame(aggregation, settings, "dominant_trajectories", binding)
-    if df.empty:
-        print(f"no {binding} segments for dominant_trajectories — skipping map.")
-        return
-    graph = _backdrop_graph(state, settings)
-    classes = settings.demographics.attributes[0].class_labels
-
-    lines, colours = [], []
-    for _, r in df.iterrows():
-        dom = r["dominant_class"]
-        w = float(r["dominance"])
-        if dom is None or np.isnan(w):
-            continue
-        xy = _edge_xy_any(state, str(r["mode"]), r["u"], r["v"], r["key"])
-        if xy is None:
-            continue
-        base = CLASS_COLOUR.get(str(dom), "0.6")
-        colours.append(to_rgba(base, alpha=max(0.12, min(1.0, w))))  # dominance-weighted opacity
-        lines.append(list(zip(*xy, strict=False)))
-
-    fig, ax = plt.subplots(figsize=(11, 11))
-    _draw_network(ax, graph)
-    ax.add_collection(LineCollection(lines, colors=colours, linewidths=1.4, zorder=2))
-    handles = [Line2D([0], [0], color=CLASS_COLOUR[c], lw=3, label=c) for c in classes]
-    ax.legend(handles=handles, loc="upper right", fontsize=8, framealpha=0.9, title=f"dominant {attr}")
-    ax.set_title(
-        f"SegX — dominant trajectories per segment ({binding}, {attr})\n"
-        "P5 dynamic segregation: colour = dominant group, opacity = dominance (1 − entropia norm.)"
-    )
-    ax.set_aspect("equal")
-    ax.autoscale()
-    ax.set_xlabel("metres (working CRS)")
-    ax.set_ylabel("metres (working CRS)")
-    _add_basemap(ax, graph.graph.get("crs"))
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
-    print(f"map written to {out_path}")
-
-
 def _plot_segregated_segments(state, aggregation, settings: Settings, out_path: Path, *, binding: str = "od") -> None:
     """Map: the **most exclusive segments** — the P5 `segregated_trajectories`
     metric. Non-exclusive segments are drawn faint; segments whose dominant group's
@@ -1628,7 +1575,7 @@ def _plot_segregated_segments(state, aggregation, settings: Settings, out_path: 
 
 
 def _chart_exposure_by_group(aggregation, settings: Settings, out_path: Path, *, binding: str = "od") -> None:
-    """Chart: **social exposure per group** — the P5 `exposure` metric. Exposure is
+    """Chart: **social exposure per group** — the `group_centred_exposure` metric. Exposure is
     a per-group value (not a segment map): the mean segment diversity each group
     encounters along its trajectories, weighted by presence. One bar per group,
     and one **panel per travel mode**: `mode` is a partition key, so a mode-mixed
@@ -1640,7 +1587,7 @@ def _chart_exposure_by_group(aggregation, settings: Settings, out_path: Path, *,
         return
     attr = settings.demographics.attributes[0].name
     classes = settings.demographics.attributes[0].class_labels
-    df = aggregation.metrics["exposure"]
+    df = aggregation.metrics["group_centred_exposure"]
     df = df[(df["binding"] == binding) & (df["attribute"] == attr)]
     if df.empty:
         print(f"no {binding} exposure values — skipping chart.")
@@ -1649,7 +1596,7 @@ def _chart_exposure_by_group(aggregation, settings: Settings, out_path: Path, *,
 
     fig, axes = plt.subplots(1, len(modes), figsize=(3.6 * len(modes) + 2, 5), squeeze=False, sharey=True)
     for ax, mode in zip(axes[0], modes, strict=True):
-        values = {str(r["class"]): float(r["exposure"]) for _, r in df[df["mode"] == mode].iterrows()}
+        values = {str(r["class"]): float(r["group_centred_exposure"]) for _, r in df[df["mode"] == mode].iterrows()}
         heights = [values.get(c, float("nan")) for c in classes]
         ax.bar(classes, heights, color=[CLASS_COLOUR[c] for c in classes], edgecolor="black")
         for i, h in enumerate(heights):
@@ -1759,16 +1706,15 @@ def _print_p5_summary(aggregation, settings: Settings, *, binding: str = "od") -
         out = frame[(frame["binding"] == binding) & (frame["attribute"] == attr)]
         return None if out.empty else out
 
-    exposure = _filtered(aggregation.metrics.get("exposure"))
+    exposure = _filtered(aggregation.metrics.get("group_centred_exposure"))
     modes = list(dict.fromkeys(exposure["mode"])) if exposure is not None else []
     if len(modes) > 1:
         print(f"  one row per travel mode ({', '.join(modes)}) — they are separate partitions,")
         print("  not a breakdown of one number; the OD file's `mode` column is what splits them.\n")
 
     rows = [
-        ("experienced segregation (1 - h) ", "experienced_segregation", "experienced_segregation"),
+        ("mobility segregation (1 - h)    ", "mobility_segregation", "mobility_segregation"),
         ("intergroup contact (1 - Sum pi^2)", "intergroup_contact", "intergroup_contact"),
-        ("dominance (1 - h_norm)          ", "dominant_trajectories", "dominance"),
     ]
     for label, name, col in rows:
         df = _filtered(s.get(name))
@@ -1808,11 +1754,11 @@ def _print_p5_summary(aggregation, settings: Settings, *, binding: str = "od") -
 def _export_p5_tables(aggregation, settings: Settings, tables_dir: Path) -> None:
     """Write every P5 metric's per-segment frame + its network-wide summary as CSV."""
     p5 = [
-        "experienced_segregation",
+        "mobility_segregation",
         "intergroup_contact",
-        "dominant_trajectories",
+        "predominant_group",
         "segregated_trajectories",
-        "exposure",
+        "group_centred_exposure",
     ]
     for name in p5:
         if name in aggregation.metrics:
@@ -2491,10 +2437,10 @@ def main() -> None:
     off = sorted(set(available_metrics()) - set(aggregation.metrics))
     if off:
         print(f"metrics switched off for this run: {', '.join(off)} — their outputs are skipped.")
-    if on("diversity"):
+    if on("volume_weighted_social_diversity"):
         _print_p4_summary(aggregation)
     _print_p5_summary(aggregation, settings)
-    if on("exposure"):
+    if on("group_centred_exposure"):
         _print_cross_mode_summary(aggregation, settings)
     if on("path_fragmentation"):
         _print_fragmentation_summary(aggregation, settings)
@@ -2508,26 +2454,26 @@ def main() -> None:
 
     # ---- P4 metric maps + charts + tables ----
     counts = _plot_dominant_segments(state, aggregation, settings, out["segments"] / "dominant_income.png")
-    if on("diversity"):
+    if on("volume_weighted_social_diversity"):
         _plot_diversity_segments(state, aggregation, settings, out["segments"] / "diversity.png")
         _chart_diversity_distribution(aggregation, settings, out["charts"] / "diversity_distribution.png")
         _export_tables(aggregation, settings, out["tables"])
     _chart_dominant_counts(counts, settings, out["charts"] / "dominant_class_counts.png")
 
     # ---- P5 segregation-metric maps + chart + tables ----
-    if on("experienced_segregation"):
+    if on("mobility_segregation"):
         _plot_segment_scalar(
             state,
             aggregation,
             settings,
-            "experienced_segregation",
-            "experienced_segregation",
-            out["segments"] / "experienced_segregation.png",
+            "mobility_segregation",
+            "mobility_segregation",
+            out["segments"] / "mobility_segregation.png",
             cmap_name="magma",
             vmax=1.0,
-            label="experienced segregation  1 − h  (1 = homogeneous)",
+            label="mobility segregation  1 − h  (1 = homogeneous)",
             title=(
-                "SegX — experienced segregation per segment (od, income)\n"
+                "SegX — mobility segregation per segment (od, income)\n"
                 "P5: social homogeneity along trajectories (1 − entropia norm.)"
             ),
         )
@@ -2547,11 +2493,9 @@ def main() -> None:
                 "P5: chance two people on the segment differ in group"
             ),
         )
-    if on("dominant_trajectories"):
-        _plot_dominant_trajectories(state, aggregation, settings, out["segments"] / "dominant_trajectories.png")
     if on("segregated_trajectories"):
         _plot_segregated_segments(state, aggregation, settings, out["segments"] / "segregated_segments.png")
-    if on("exposure"):
+    if on("group_centred_exposure"):
         _chart_exposure_by_group(aggregation, settings, out["charts"] / "exposure_by_group.png")
     _export_p5_tables(aggregation, settings, out["tables"])
     # ---- P7.3 path fragmentation ----

@@ -70,9 +70,7 @@ if TYPE_CHECKING:  # pragma: no cover
     from segx.validation.invariants import WeightLedger
 
 # Importing the metrics package registers every metric plugin (invariant #5):
-# the P4 ``diversity`` + refining measures (``experienced_segregation``,
-# ``intergroup_contact``), the P5 measures (``exposure``,
-# ``segregated_trajectories``, ``dominant_trajectories``) and the P7.3
+# the per-segment measures, the per-group ones and the P7.3
 # ``path_fragmentation``. The orchestrator resolves them by name from the
 # registry — never hardcoding a formula.
 import segx.metrics  # noqa: E402,F401  (import for registration side-effect)
@@ -564,8 +562,7 @@ class AggregationResult:
     apart, on the segments the modes share — what the cross-mode audit reads
     (:mod:`segx.aggregation.mode_pool`). ``metrics`` maps a
     metric name to its per-segment frame and ``summaries`` to its network-wide
-    indicator (``diversity``, ``experienced_segregation``, ``intergroup_contact``,
-    ``exposure``, ``segregated_trajectories``, ``dominant_trajectories``);
+    indicator;
     ``ledger`` is the weight-conservation bookkeeping; ``stats`` summarises counts,
     including ``stats["cross_mode"]`` — the coverage audit that says whether
     the travel modes actually met on any street (P7.1) — and
@@ -818,6 +815,44 @@ def _edge_coordinates(state: IngestResult, node_xy: dict[int, tuple[float, float
     return resolve
 
 
+def _with_lengths(edge_table: pd.DataFrame, state: IngestResult) -> pd.DataFrame:
+    """*edge_table* with ``length_m`` measured where no street space gave one.
+
+    A run with a single network resolves no street space, so its segments arrive
+    with length 0 and every km would be 0 as well. A segment no graph holds has an
+    unknown length: ``NaN``.
+    """
+    if edge_table.empty:
+        return edge_table
+    unmeasured = edge_table["length_m"] == 0.0
+    if not unmeasured.any():
+        return edge_table
+    graphs = _geometry_graphs(state)
+    by_mode = [graphs.get(mode) for mode in graphs.modes()]
+
+    def measure(edge) -> float:
+        u, v, key = edge
+        for graph in by_mode:
+            # segments are undirected; a one-way edge may be stored the other way round
+            data = graph.get_edge_data(u, v, key) or graph.get_edge_data(v, u, key)
+            if data is None:
+                continue
+            if data.get("geometry") is not None:
+                return float(data["geometry"].length)
+            if data.get("length") is not None:
+                return float(data["length"])
+            a, b = graph.nodes[u], graph.nodes[v]
+            if all("x" in n and "y" in n for n in (a, b)):
+                return math.dist((a["x"], a["y"]), (b["x"], b["y"]))
+        return math.nan
+
+    edges = list(edge_table.loc[unmeasured, ["u", "v", "key"]].itertuples(index=False, name=None))
+    lengths = {edge: measure(edge) for edge in set(edges)}
+    out = edge_table.copy()
+    out.loc[unmeasured, "length_m"] = [lengths[edge] for edge in edges]
+    return out
+
+
 def _expand_transit(
     trajectories: list[Trajectory],
     state: IngestResult,
@@ -967,7 +1002,7 @@ def aggregate(
             path_accumulator.add(trajectory, demo_vector)
     # The accumulator keeps the modes apart; what is reported pools them, plus the
     # modes asked for separately, on the segments those were routed on.
-    by_mode = accumulator.to_frame()
+    by_mode = _with_lengths(accumulator.to_frame(), state)
     partitions = modes_by_partition(by_mode)
     separate = list(settings.metrics.separate_modes)
     mode_table = common_segments(by_mode, street_space.corridors if street_space is not None else None)

@@ -1039,7 +1039,11 @@ class FragmentationConfig(BaseModel):
 
 #: Metrics that no longer exist, and what replaced them — for the error message.
 _REMOVED_METRICS: dict[str, str] = {
-    "cross_mode_exposure": "merged into `exposure`, which now weighs the other travel modes by "
+    "diversity": "renamed to `volume_weighted_social_diversity`.",
+    "experienced_segregation": "renamed to `mobility_segregation`.",
+    "exposure": "renamed to `group_centred_exposure`.",
+    "dominant_trajectories": "now `predominant_group`; its `dominance` equalled `mobility_segregation`.",
+    "cross_mode_exposure": "merged into `group_centred_exposure`, which now weighs the other travel modes by "
     "metrics.cross_mode.factor (1 by default; 0.5 was the old default).",
 }
 
@@ -1063,7 +1067,8 @@ class MetricsConfig(BaseModel):
     partition overall).
     ``separate_modes`` adds a version per travel mode next to the pooled one
     (:mod:`segx.aggregation.mode_pool`).
-    ``cross_mode`` weighs the travel modes against each other in ``exposure``;
+    ``cross_mode`` weighs the travel modes against each other in
+    ``group_centred_exposure``;
     ``fragmentation`` the ``path_fragmentation`` metric (P7.3).
     """
 
@@ -1071,7 +1076,7 @@ class MetricsConfig(BaseModel):
     disabled: list[str] = Field(
         default_factory=list,
         description="Metrics to switch off, by registry name. Applied after `enabled`.",
-        examples=[["path_fragmentation"], ["path_fragmentation", "diversity"]],
+        examples=[["path_fragmentation"], ["path_fragmentation", "social_diversity"]],
     )
     exclusive_lq_threshold: float = 2.0
     separate_modes: list[Literal["walk", "drive", "transit"]] = Field(

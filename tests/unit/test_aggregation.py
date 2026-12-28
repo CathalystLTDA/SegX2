@@ -13,7 +13,7 @@ import pytest
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator, canonical_edge
 from segx.config import DemographicAttribute, DemographicSchema, Settings
-from segx.metrics.entropy import ShannonEntropyMetric, segment_diversity
+from segx.metrics.entropy import VolumeWeightedDiversityMetric, segment_diversity
 from segx.routing.trajectories import Trajectory
 from segx.validation.invariants import check_weight_conservation
 
@@ -81,8 +81,8 @@ def test_accumulator_sums_and_diversity():
     assert mass[(0, 1, 0, "low")] == pytest.approx(4.0)
     assert mass[(0, 1, 0, "high")] == pytest.approx(0.0)
 
-    diversity = ShannonEntropyMetric().compute(frame, _settings())
-    dv = {(r.u, r.v, r.key): r.diversity for _, r in diversity.iterrows()}
+    diversity = VolumeWeightedDiversityMetric().compute(frame, _settings())
+    dv = {(r.u, r.v, r.key): r.volume_weighted_social_diversity for _, r in diversity.iterrows()}
     assert dv[(1, 2, 0)] == pytest.approx(6.490225, abs=1e-5)  # mixed 6/2
     assert dv[(0, 1, 0)] == pytest.approx(0.0)  # homogeneous
 
@@ -145,7 +145,7 @@ def test_to_frame_empty_when_nothing_added():
         "n_paths",
     ]
     # the metric tolerates an empty table
-    assert ShannonEntropyMetric().compute(frame, _settings()).empty
+    assert VolumeWeightedDiversityMetric().compute(frame, _settings()).empty
 
 
 # --------------------------------------------------------------------------- #

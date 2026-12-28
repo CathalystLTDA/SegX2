@@ -137,12 +137,16 @@ def test_every_figure_family_is_drawn_into_its_folder(run, tmp_path):
     assert {"od_income_low.png", "od_income_high.png"} <= maps  # one OD map per class
     segments = set(figs.files["segments"])
     for part in ("od-commute", "nearest-park", "catchment-park"):
-        assert f"{part}/dominant_income.png" in segments
-        assert f"{part}/diversity_income.png" in segments
-    assert "od-commute/experienced_segregation_income.png" in segments
-    assert "od-commute/exposure_by_group_income.png" in figs.files["charts"]
-    assert "od-commute/dominant_class_counts_income.png" in figs.files["charts"]
-    assert {"diversity_by_segment.csv", "partition_summary.csv", "exposure_summary.csv"} <= set(figs.files["tables"])
+        assert f"{part}/predominant_group_income.png" in segments
+        assert f"{part}/volume_weighted_social_diversity_income.png" in segments
+    assert "od-commute/mobility_segregation_income.png" in segments
+    assert "od-commute/group_centred_exposure_income.png" in figs.files["charts"]
+    assert "od-commute/predominant_group_counts_income.png" in figs.files["charts"]
+    assert {
+        "volume_weighted_social_diversity_by_segment.csv",
+        "partition_summary.csv",
+        "group_centred_exposure_summary.csv",
+    } <= set(figs.files["tables"])
     for folder, names in figs.files.items():
         for name in names:
             path = tmp_path / "out" / folder / name
@@ -162,10 +166,10 @@ def test_a_separate_mode_gets_its_own_segment_folder(tmp_path):
     # the POI bindings hold one mode only, so a walk version would repeat the pooled one
     assert {f for f in folders if f.endswith(("-walk", "-drive"))} == {"od-commute-walk"}
     assert {"od-commute", "nearest-park", "catchment-park"} <= folders
-    assert "od-commute-walk/dominant_income.png" in figs.files["segments"]
+    assert "od-commute-walk/predominant_group_income.png" in figs.files["segments"]
     # per-group charts hold one panel per mode, in the pooled folder
-    assert "od-commute/exposure_by_group_income.png" in figs.files["charts"]
-    assert "od-commute-walk/exposure_by_group_income.png" not in figs.files["charts"]
+    assert "od-commute/group_centred_exposure_income.png" in figs.files["charts"]
+    assert "od-commute-walk/group_centred_exposure_income.png" not in figs.files["charts"]
 
 
 def test_a_broken_figure_is_listed_and_the_rest_still_draw(run, tmp_path, monkeypatch):

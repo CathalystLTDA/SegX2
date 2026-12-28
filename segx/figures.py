@@ -617,7 +617,7 @@ def _plot_scalar(canvas, geo, df, col: str, out: Path, *, cmap: str, label: str,
     return True
 
 
-def _plot_dominant(canvas, geo, edge_part, attr, out: Path, where: str) -> dict[str, int]:
+def _plot_predominant(canvas, geo, edge_part, attr, out: Path, where: str) -> dict[str, int]:
     """Segments coloured by the class with the most mass (Netto 2018 fig. 3); returns counts."""
     classes = attr.class_labels
     colours = class_colours(classes)
@@ -637,34 +637,14 @@ def _plot_dominant(canvas, geo, edge_part, attr, out: Path, where: str) -> dict[
         counts[dom[r]] += 1
     with canvas.figure(out) as (_fig, ax):
         ax.add_collection(_lines(segs, [colours[dom[r]] for r in rows], width=1.3))
-        _legend(ax, [_line_handle(colours[c], f"{c} ({counts[c]:,})") for c in classes], title=f"dominant {attr.name}")
+        _legend(
+            ax, [_line_handle(colours[c], f"{c} ({counts[c]:,})") for c in classes], title=f"predominant {attr.name}"
+        )
         ax.set_title(
-            f"SegX — dominant {attr.name} group per street segment ({where})\n"
+            f"SegX — predominant {attr.name} group per street segment ({where})\n"
             "the group with the most people colours the segment"
         )
     return counts
-
-
-def _plot_dominant_trajectories(canvas, geo, df, attr, out: Path, where: str) -> bool:
-    from matplotlib.colors import to_rgba
-
-    df = df[df["dominant_class"].notna() & df["dominance"].notna()]
-    if df.empty:
-        return False
-    colours = class_colours(attr.class_labels)
-    segs, rows = _segment_lines(geo, df)
-    dom = df["dominant_class"].astype(str).to_numpy()
-    w = df["dominance"].to_numpy(dtype=float)
-    with canvas.figure(out) as (_fig, ax):
-        ax.add_collection(
-            _lines(segs, [to_rgba(colours.get(dom[r], _NA_COLOUR), max(0.12, min(1.0, w[r]))) for r in rows], width=1.4)
-        )
-        _legend(ax, [_line_handle(colours[c], c) for c in attr.class_labels], title=f"dominant {attr.name}")
-        ax.set_title(
-            f"SegX — dominant trajectories ({where}, {attr.name})\n"
-            "colour = dominant group, opacity = dominance (1 − normalised entropy)"
-        )
-    return True
 
 
 def _plot_segregated(canvas, geo, df, attr, out: Path, where: str) -> bool:
@@ -702,7 +682,7 @@ def _plot_segregated(canvas, geo, df, attr, out: Path, where: str) -> bool:
 
 
 def _factor_note(settings: Settings) -> str:
-    """A second title line when other travel modes do not count the same in ``exposure``."""
+    """A second title line when other travel modes do not count the same in ``group_centred_exposure``."""
     weights = settings.metrics.cross_mode
     if weights.factor == 1.0 and not weights.overrides:
         return ""
@@ -732,21 +712,21 @@ def _chart_counts(canvas, counts: dict[str, int], attr, out: Path, where: str) -
         for i, c in enumerate(classes):
             n = counts.get(c, 0)
             ax.text(i, n, f"{n:,}\n{100 * n / total:.0f}%", ha="center", va="bottom", fontsize=9)
-        ax.set_ylabel("street segments dominated")
-        ax.set_title(f"SegX — segments by dominant {attr.name} group ({where})")
+        ax.set_ylabel("street segments where the group predominates")
+        ax.set_title(f"SegX — segments by predominant {attr.name} group ({where})")
     return True
 
 
 def _chart_histogram(canvas, df, out: Path, where: str) -> bool:
-    vals = df["diversity"].dropna() if df is not None and not df.empty else None
+    vals = df["volume_weighted_social_diversity"].dropna() if df is not None and not df.empty else None
     if vals is None or vals.empty:
         return False
     with canvas.figure(out, size=(9, 5), map_axes=False) as (_fig, ax):
         ax.hist(vals, bins=40, color="#d73027", edgecolor="white")
         ax.axvline(vals.mean(), color="white", linestyle="--", linewidth=1, label=f"mean = {vals.mean():.1f}")
-        ax.set_xlabel("segment diversity  D = −Σ Pᵢ log₂(Pᵢ/Pₜ)")
+        ax.set_xlabel("volume-weighted social diversity  D = −Σ Pᵢ log₂(Pᵢ/Pₜ)")
         ax.set_ylabel("street segments")
-        ax.set_title(f"SegX — distribution of per-segment diversity ({where})")
+        ax.set_title(f"SegX — distribution of volume-weighted social diversity ({where})")
         ax.legend()
     return True
 
@@ -788,11 +768,12 @@ def _chart_per_mode(canvas, frames: dict[str, Any], attr, out: Path, *, ylabel: 
 # --------------------------------------------------------------------------- #
 
 _P5_METRICS = (
-    "experienced_segregation",
+    "social_diversity",
+    "mobility_segregation",
     "intergroup_contact",
-    "dominant_trajectories",
+    "predominant_group",
     "segregated_trajectories",
-    "exposure",
+    "group_centred_exposure",
 )
 
 
@@ -804,12 +785,15 @@ def _write_tables(aggregation, tables: Path) -> list[str]:
         df.to_csv(tables / name, index=False)
         written.append(name)
 
-    dv = aggregation.metrics.get("diversity")
+    dv = aggregation.metrics.get("volume_weighted_social_diversity")
     if dv is not None and not dv.empty:
-        csv(dv, "diversity_by_segment.csv")
+        csv(dv, "volume_weighted_social_diversity_by_segment.csv")
         summary = (
             dv.groupby(["mode", "category", "binding", "attribute"])
-            .agg(n_segments=("diversity", "size"), mean_diversity=("diversity", "mean"))
+            .agg(
+                n_segments=("volume_weighted_social_diversity", "size"),
+                mean_diversity=("volume_weighted_social_diversity", "mean"),
+            )
             .reset_index()
         )
         csv(summary, "partition_summary.csv")
@@ -945,14 +929,14 @@ def render_figures(
             edge_part = _partition(et, binding, category, attr.name, mode)
             counts_box: dict[str, dict] = {}
 
-            def dominant(p, ep=edge_part, at=attr, w=where, box=counts_box):
-                box["counts"] = _plot_dominant(canvas, geo, ep, at, p, w)
+            def predominant(p, ep=edge_part, at=attr, w=where, box=counts_box):
+                box["counts"] = _plot_predominant(canvas, geo, ep, at, p, w)
                 return bool(box["counts"])
 
-            add("segments", f"{part}/dominant_{a}.png", dominant)
+            add("segments", f"{part}/predominant_group_{a}.png", predominant)
             add(
                 "charts",
-                f"{part}/dominant_class_counts_{a}.png",
+                f"{part}/predominant_group_counts_{a}.png",
                 lambda p, at=attr, w=where, box=counts_box: _chart_counts(canvas, box.get("counts", {}), at, p, w),
             )
 
@@ -967,35 +951,48 @@ def render_figures(
 
                 return draw
 
-            if "diversity" in metrics:
+            if "volume_weighted_social_diversity" in metrics:
                 add(
                     "segments",
-                    f"{part}/diversity_{a}.png",
+                    f"{part}/volume_weighted_social_diversity_{a}.png",
                     scalar(
-                        "diversity",
-                        "diversity",
+                        "volume_weighted_social_diversity",
+                        "volume_weighted_social_diversity",
                         "YlOrRd",
-                        "segment diversity  D = −Σ Pᵢ log₂(Pᵢ/Pₜ)  (clipped at p97)",
-                        f"SegX — social diversity per street segment ({where}, {attr.name})\nred = most mixed streets",
+                        "volume-weighted social diversity  D = −Σ Pᵢ log₂(Pᵢ/Pₜ)  (clipped at p97)",
+                        f"SegX — volume-weighted social diversity ({where}, {attr.name})\nred = busy and mixed streets",
                     ),
                 )
                 add(
                     "charts",
-                    f"{part}/diversity_distribution_{a}.png",
+                    f"{part}/volume_weighted_social_diversity_distribution_{a}.png",
                     lambda p, at=attr, b=binding, c=category, m=mode, w=where: _chart_histogram(
-                        canvas, _partition(metrics["diversity"], b, c, at.name, m), p, w
+                        canvas, _partition(metrics["volume_weighted_social_diversity"], b, c, at.name, m), p, w
                     ),
                 )
-            if "experienced_segregation" in metrics:
+            if "social_diversity" in metrics:
                 add(
                     "segments",
-                    f"{part}/experienced_segregation_{a}.png",
+                    f"{part}/social_diversity_{a}.png",
                     scalar(
-                        "experienced_segregation",
-                        "experienced_segregation",
+                        "social_diversity",
+                        "social_diversity",
+                        "viridis",
+                        "social diversity  H = −Σ pᵢ log₂ pᵢ  (bits)",
+                        f"SegX — social diversity per street segment ({where}, {attr.name})",
+                        vmax=float(np.log2(max(2, len(attr.class_labels)))),
+                    ),
+                )
+            if "mobility_segregation" in metrics:
+                add(
+                    "segments",
+                    f"{part}/mobility_segregation_{a}.png",
+                    scalar(
+                        "mobility_segregation",
+                        "mobility_segregation",
                         "magma",
-                        "experienced segregation  1 − h  (1 = homogeneous)",
-                        f"SegX — experienced segregation per segment ({where}, {attr.name})",
+                        "mobility segregation  1 − h  (1 = homogeneous)",
+                        f"SegX — mobility segregation per segment ({where}, {attr.name})",
                         vmax=1.0,
                     ),
                 )
@@ -1012,14 +1009,6 @@ def render_figures(
                         vmax=1.0,
                     ),
                 )
-            if "dominant_trajectories" in metrics:
-                add(
-                    "segments",
-                    f"{part}/dominant_trajectories_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, m=mode, w=where: _plot_dominant_trajectories(
-                        canvas, geo, _partition(metrics["dominant_trajectories"], b, c, at.name, m), at, p, w
-                    ),
-                )
             if "segregated_trajectories" in metrics:
                 add(
                     "segments",
@@ -1030,17 +1019,17 @@ def render_figures(
                 )
             if not pooled:
                 continue  # the per-group charts below already hold one panel per mode
-            if "exposure" in metrics:
+            if "group_centred_exposure" in metrics:
                 add(
                     "charts",
-                    f"{part}/exposure_by_group_{a}.png",
+                    f"{part}/group_centred_exposure_{a}.png",
                     lambda p, at=attr, b=binding, c=category, w=where: _chart_per_mode(
                         canvas,
-                        {"exposure": _partition(metrics["exposure"], b, c, at.name)},
+                        {"group_centred_exposure": _partition(metrics["group_centred_exposure"], b, c, at.name)},
                         at,
                         p,
                         ylabel="mean segment diversity encountered (bits)",
-                        title=f"SegX — social exposure per {at.name} group ({w}){_factor_note(settings)}",
+                        title=f"SegX — group-centred exposure per {at.name} group ({w}){_factor_note(settings)}",
                     ),
                 )
             if "path_fragmentation" in metrics:

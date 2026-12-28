@@ -31,7 +31,7 @@ class Metric(abc.ABC):
     #: the per-segment value column :meth:`summarize` averages into a
     #: network-wide indicator. Defaults to ``name`` (the convention: a per-segment
     #: metric names its value column after itself). Override when the frame's value
-    #: lives under a different column (e.g. ``dominant_group`` → ``dominance``).
+    #: lives under a different column (``segregated_trajectories`` → ``lq``).
     value_column: str = ""
 
     #: Extra frames this metric needs *besides* the edge table, passed to
@@ -58,7 +58,7 @@ class Metric(abc.ABC):
         ``(mode, category, binding, attribute)``.
 
         Default: the mean of :attr:`value_column` (NaN-skipping, so segments with
-        no demographic mass drop out — "the average experienced segregation across
+        no demographic mass drop out — "the average mobility segregation across
         all segments"). Per-group metrics override this. Returns an empty frame
         with the expected columns when ``per_segment`` is empty.
         """

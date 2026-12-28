@@ -17,7 +17,7 @@ import pytest
 from segx.aggregation.edge_accumulator import EdgeAccumulator
 from segx.config import DemographicAttribute, DemographicSchema, Settings
 from segx.io.writers import resolve_geometries
-from segx.metrics.entropy import ShannonEntropyMetric
+from segx.metrics.entropy import VolumeWeightedDiversityMetric
 from segx.network.registry import GraphRegistry, with_anchor_graphs
 from segx.network.street_space import resolve_street_space
 from segx.orchestrator import _needs_axis_anchor, _resolve_street_space
@@ -148,7 +148,7 @@ def test_both_sidewalks_meet_on_one_segment() -> None:
     assert frame.set_index("class")["mass"].to_dict() == {"low": 4.0, "high": 4.0}
     assert set(frame["n_paths"]) == {2}
     # Per sidewalk each segment is single-class (diversity 0); on the axis they mix.
-    diversity = ShannonEntropyMetric().compute(frame, settings)
+    diversity = VolumeWeightedDiversityMetric().compute(frame, settings)
     assert diversity.iloc[0].iloc[-1] == pytest.approx(8.0)
 
 

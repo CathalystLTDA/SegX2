@@ -91,7 +91,7 @@ def test_gini_simpson_rejects_negative():
         gini_simpson([1.0, -0.5])
 
 
-def test_experienced_segregation_is_one_minus_normalized_entropy():
+def test_mobility_segregation_is_one_minus_normalized_entropy():
     # the metric ships 1 − h; pin the underlying arithmetic on known distributions
     assert 1.0 - normalized_entropy([2.0, 2.0], n_classes=2) == pytest.approx(0.0)  # perfectly mixed
     assert 1.0 - normalized_entropy([4.0, 0.0], n_classes=2) == pytest.approx(1.0)  # homogeneous

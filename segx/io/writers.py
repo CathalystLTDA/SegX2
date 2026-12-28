@@ -21,7 +21,7 @@ is). The provenance is also written as each layer's GDAL metadata, which is what
 QGIS shows under *Layer Properties → Metadata*.
 
 **``metrics.xlsx``**: the network-wide summary of every enabled metric, the
-per-group tables (``exposure``, ``path_fragmentation``, …), the P7.5 ``od_spread``
+per-group tables (``group_centred_exposure``, ``path_fragmentation``, …), the P7.5 ``od_spread``
 summaries, and the audits — conservation ledger, reachability and snapping, the
 cross-mode join (with the per-mode-set breakdown),
 fragmentation coverage, and what the writer itself could not place. The
@@ -195,15 +195,15 @@ def build_provenance(
         "network_extent": stats.get("network_extent"),
         # Which rows are every mode together and which are one mode alone.
         "mode_pool": stats.get("mode_pool"),
-        # The factor acts on `exposure` alone; saying so keeps a 0.8 from being
+        # The factor acts on `group_centred_exposure` alone; saying so keeps a 0.8 from being
         # read into the maps, which count every mode at 1.
         "cross_mode_weights": {
-            "applies_to": ["exposure"],
+            "applies_to": ["group_centred_exposure"],
             "factor": settings.metrics.cross_mode.factor,
             "overrides": dict(settings.metrics.cross_mode.overrides),
             "per_street_metrics_weight": 1.0,
         }
-        if "exposure" in stats.get("metrics_enabled", [])
+        if "group_centred_exposure" in stats.get("metrics_enabled", [])
         else None,
         # Pooled and per-purpose runs differ in every number but look alike.
         "od_purposes": stats.get("od_purposes"),
@@ -251,16 +251,14 @@ def _is_segment_frame(frame: pd.DataFrame) -> bool:
 
 
 def _metric_value_columns(frame: pd.DataFrame) -> list[str]:
-    return [c for c in frame.columns if c not in SEGMENT_KEYS and c != "attribute"]
+    return [c for c in frame.columns if c not in (*SEGMENT_KEYS, *PASSTHROUGH_COLUMNS, "attribute")]
 
 
 def _metric_column_name(metric: str, value_col: str, attribute: str) -> str:
-    """``diversity_income``; ``dominant_trajectories_dominance_income``.
+    """``social_diversity_income``; ``segregated_trajectories_lq_income``.
 
     The metric prefix is dropped only when the value column *is* the metric's
-    name. Prefixing everything else keeps two metrics' ``dominant_class`` apart
-    (``dominant_trajectories`` takes the class with the most mass,
-    ``segregated_trajectories`` the one with the highest location quotient).
+    name. Prefixing everything else keeps two metrics' columns apart.
     """
     base = value_col if value_col == metric else f"{metric}_{value_col}"
     return f"{base}_{_slug(attribute)}"

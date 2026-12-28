@@ -456,7 +456,7 @@ class Artifact(TypedDict):
 
 
 class FigureFailure(TypedDict):
-    file: str  # "segments/od-all/diversity_sex.png"
+    file: str  # "segments/od-all/social_diversity_sex.png"
     error: str
 
 

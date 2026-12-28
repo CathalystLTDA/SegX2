@@ -18,7 +18,7 @@ from segx.aggregation.mode_pool import modes_by_partition, pool_modes
 from segx.config import MetricsConfig
 from segx.io.boundary import LoadedBoundary
 from segx.io.writers import build_provenance
-from segx.metrics.exposure import ExposureMetric
+from segx.metrics.exposure import GroupCentredExposureMetric
 from segx.metrics.registry import available_metrics
 from segx.orchestrator import IngestResult, PopulationResult, RoutingResult, aggregate, write
 from segx.routing.trajectories import Trajectory
@@ -87,12 +87,12 @@ def test_the_factor_changes_exposure_and_nothing_else() -> None:
     _, one = _run()
     _, half = _run(**{"metrics.cross_mode.factor": 0.5})
     for name, frame in one.metrics.items():
-        if name == "exposure":
+        if name == "group_centred_exposure":
             assert not frame.equals(half.metrics[name])
         else:
             pd.testing.assert_frame_equal(frame, half.metrics[name], obj=name)
     # low: walkers only, 4 on the axis among (4, 2) + 0.5 * (0, 4) = (4, 4), 3 on the crossing among (3, 1)
-    low = half.metrics["exposure"].set_index("class")["exposure"]["low"]
+    low = half.metrics["group_centred_exposure"].set_index("class")["group_centred_exposure"]["low"]
     assert low == pytest.approx((4 * 1.0 + 3 * 0.8112781244591328) / 7)
 
 
@@ -184,8 +184,10 @@ def test_the_totals_the_app_shows_ignore_separate_modes() -> None:
     _, both = _run(separate=["walk", "drive"])
     assert len(both.edge_table) > len(plain.edge_table)
     assert _pooled_segments(both.edge_table) == _pooled_segments(plain.edge_table) == 2
-    assert _diversity_summary(both.metrics["diversity"]) == _diversity_summary(plain.metrics["diversity"])
-    assert _diversity_summary(plain.metrics["diversity"])["od"]["n"] == 2
+    assert _diversity_summary(both.metrics["volume_weighted_social_diversity"]) == _diversity_summary(
+        plain.metrics["volume_weighted_social_diversity"]
+    )
+    assert _diversity_summary(plain.metrics["volume_weighted_social_diversity"])["od"]["n"] == 2
 
 
 def test_the_run_says_which_modes_are_where() -> None:
@@ -246,5 +248,7 @@ def test_path_sums_are_pooled_with_the_separate_modes_beside_them() -> None:
 def test_pool_modes_reads_the_same_as_exposure_on_a_hand_sum() -> None:
     settings, result = _run()
     again = pool_modes(result.mode_table)
-    pd.testing.assert_frame_equal(ExposureMetric().compute(again, settings), result.metrics["exposure"])
+    pd.testing.assert_frame_equal(
+        GroupCentredExposureMetric().compute(again, settings), result.metrics["group_centred_exposure"]
+    )
     assert modes_by_partition(result.mode_table) == {("all", "od"): ["drive", "walk"]}

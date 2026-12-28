@@ -29,8 +29,8 @@ from segx.config import (
     Settings,
     TransitConfig,
 )
-from segx.metrics.entropy import ShannonEntropyMetric, segment_diversity
-from segx.metrics.exposure import ExposureMetric
+from segx.metrics.entropy import VolumeWeightedDiversityMetric, segment_diversity
+from segx.metrics.exposure import GroupCentredExposureMetric
 from segx.network.transit import build_transit_graph, edge_layers, expand_transit_rides
 from segx.routing.inputs import RoutableODPair, RoutableOrigin, RoutablePOI
 from segx.routing.nearest_poi import nearest_poi_trajectories
@@ -173,10 +173,10 @@ def test_per_edge_demographic_sums_and_entropy():
 
     # Diversity: finite and non-negative everywhere, and equal to a direct
     # recomputation of segment_diversity on each segment's class masses.
-    diversity = ShannonEntropyMetric().compute(frame, settings)
+    diversity = VolumeWeightedDiversityMetric().compute(frame, settings)
     assert len(diversity) > 0
-    assert diversity["diversity"].notna().all()
-    assert (diversity["diversity"] >= 0).all()
+    assert diversity["volume_weighted_social_diversity"].notna().all()
+    assert (diversity["volume_weighted_social_diversity"] >= 0).all()
     row = diversity.iloc[0]
     seg = frame[
         (frame["binding"] == row.binding)
@@ -185,7 +185,7 @@ def test_per_edge_demographic_sums_and_entropy():
         & (frame["v"] == row.v)
         & (frame["key"] == row.key)
     ]
-    assert row.diversity == pytest.approx(segment_diversity(seg["mass"].to_numpy()))
+    assert row.volume_weighted_social_diversity == pytest.approx(segment_diversity(seg["mass"].to_numpy()))
 
 
 def test_weight_is_conserved():
@@ -308,9 +308,9 @@ def test_metrics_run_unchanged_over_a_transit_edge_table():
     """Invariant #5 in practice: `layer` is a passthrough column, so no metric
     plugin needed a single line changed for P7."""
     _, settings, _, acc = _accumulate_transit(TRANSIT_FAST_HEADWAY_MIN)
-    diversity = ShannonEntropyMetric().compute(acc.to_frame(), settings)
+    diversity = VolumeWeightedDiversityMetric().compute(acc.to_frame(), settings)
     assert len(diversity) > 0
-    assert diversity["diversity"].notna().all()
+    assert diversity["volume_weighted_social_diversity"].notna().all()
 
 
 def test_pandana_and_networkx_agree_on_the_merged_graph():
@@ -404,10 +404,14 @@ def test_the_factor_changes_exposure_on_a_multimode_table():
     # o3 walks (low 3, high 1) and o1 rides the bus (low 4, high 0) down the same
     # row, so at f = 0.5 the walker sees (3 + 2, 1) = (5, 1) -- *less* mixed than
     # the H(3, 1) that walking alone reports.
-    walk_only = ExposureMetric().compute(frame[frame["mode"] == "walk"], settings)
-    assert walk_only["exposure"].tolist() == pytest.approx([0.8112781244591328] * 2)
+    walk_only = GroupCentredExposureMetric().compute(frame[frame["mode"] == "walk"], settings)
+    assert walk_only["group_centred_exposure"].tolist() == pytest.approx([0.8112781244591328] * 2)
     half = settings._with_overrides({"metrics.cross_mode.factor": 0.5})
-    out = ExposureMetric().compute(pool_modes(frame), half, mode_table=frame).set_index("class")["exposure"]
+    out = (
+        GroupCentredExposureMetric()
+        .compute(pool_modes(frame), half, mode_table=frame)
+        .set_index("class")["group_centred_exposure"]
+    )
     # the metro rider (o2) is left out, so `high` is on foot only and reads the walker's view
     assert out["high"] == pytest.approx(0.6500224216483541)
 
@@ -539,8 +543,12 @@ def test_a_driver_meets_the_pedestrian_on_the_sidewalk_beside_the_road():
     apart = acc.to_frame()
     together = common_segments(apart, space.corridors)
 
-    assert set(ExposureMetric().compute(pool_modes(apart), settings)["exposure"]) == {0.0}  # two streets, never met
-    assert ExposureMetric().compute(pool_modes(together), settings)["exposure"].tolist() == pytest.approx([1.0, 1.0])
+    assert set(GroupCentredExposureMetric().compute(pool_modes(apart), settings)["group_centred_exposure"]) == {
+        0.0
+    }  # two streets, never met
+    assert GroupCentredExposureMetric().compute(pool_modes(together), settings)[
+        "group_centred_exposure"
+    ].tolist() == pytest.approx([1.0, 1.0])
 
 
 def test_leg_modes_split_a_transit_trip_without_breaking_conservation():

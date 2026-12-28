@@ -150,7 +150,7 @@ def test_pooled_purposes_share_one_partition_and_mix_the_street(runs):
     assert sorted(p[1] for p in apart.stats["partitions"] if p[2] == "od") == ["study", "work"]
 
     # apart: two homogeneous streets; pooled: one evenly mixed street
-    seg = "experienced_segregation"
+    seg = "mobility_segregation"
     assert _od_rows(apart.metrics[seg])[seg].tolist() == [1.0, 1.0]
     assert _od_rows(pooled.metrics[seg])[seg].tolist() == [0.0]
 
