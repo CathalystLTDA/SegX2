@@ -176,6 +176,18 @@ def test_separate_modes_do_not_change_the_pooled_numbers() -> None:
         pd.testing.assert_frame_equal(got, frame, check_dtype=False, obj=name)
 
 
+def test_the_totals_the_app_shows_ignore_separate_modes() -> None:
+    """The host's result card: asking for a separate mode must not inflate the counts."""
+    from segx.rpc import _diversity_summary, _pooled_segments
+
+    _, plain = _run()
+    _, both = _run(separate=["walk", "drive"])
+    assert len(both.edge_table) > len(plain.edge_table)
+    assert _pooled_segments(both.edge_table) == _pooled_segments(plain.edge_table) == 2
+    assert _diversity_summary(both.metrics["diversity"]) == _diversity_summary(plain.metrics["diversity"])
+    assert _diversity_summary(plain.metrics["diversity"])["od"]["n"] == 2
+
+
 def test_the_run_says_which_modes_are_where() -> None:
     settings, result = _run(separate=["walk", "transit"])
     pool = result.stats["mode_pool"]
