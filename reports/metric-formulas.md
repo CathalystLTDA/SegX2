@@ -23,6 +23,16 @@ partition `(mode, category, binding)`. The partition is the trajectory's, except
 transport trip (P7.2): its ride legs are deposited under `transit` and its walking legs under
 `walk`, so "bus passenger" does not also count the same person on the sidewalk.
 
+**What `category` is.** For `nearest` / `catchment` it is the POI category, always kept apart: the
+same residents are routed to every category, so summing them would count each person several times.
+For `od` it would be the trip purpose, but purposes are **pooled** into `category = "all"` by
+default: each OD row is a different trip, so nobody is counted twice, and a street used by
+low-income workers and high-income students is one mixed street rather than two homogeneous ones.
+`od_columns.split_by_category = true` brings back one partition per purpose. The run records which
+in `od_purposes` (output metadata). Implemented at the end of
+[`load_od_pairs` in `segx/io/od_pairs.py`](../segx/io/od_pairs.py), after the purpose has picked
+the default mode, so pooling never changes a route.
+
 [`EdgeAccumulator.add` in `segx/aggregation/edge_accumulator.py`](../segx/aggregation/edge_accumulator.py)
 (simplified — the real loop also keeps the conservation ledger and the path counts):
 

@@ -191,6 +191,8 @@ def build_provenance(
         "street_space_params": street_space.get("params") if street_space else None,
         "axis_collapse": stats.get("axis_collapse"),
         "network_extent": stats.get("network_extent"),
+        # Pooled and per-purpose runs differ in every number but look alike.
+        "od_purposes": stats.get("od_purposes"),
         "od_scope": stats.get("od_scope"),
         "study_area": stats.get("study_area"),
         "fragmentation_params": fragmentation.get("params") if fragmentation else None,

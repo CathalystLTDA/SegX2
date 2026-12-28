@@ -301,6 +301,16 @@ class ODColumnMapping(BaseModel):
     mode: str | None = "mode"
     weight: str | None = "weight"
 
+    #: What the ``category`` column (the trip purpose: work, school, …) does.
+    #: ``False`` (default): every purpose is pooled into one category, ``"all"``,
+    #: before anything is analysed or routed. Each OD row is a different trip, so
+    #: pooling counts nobody twice, while splitting turns a street shared by
+    #: low-income workers and high-income students into two homogeneous ones.
+    #: ``True`` keeps one partition per purpose. The purpose still picks the
+    #: default mode (``default_mode_by_category``) either way, and POI categories
+    #: are never pooled: there the *same* residents are routed to every category.
+    split_by_category: bool = False
+
     #: Grid used to derive a destination identity from coordinates when no
     #: destination id column exists. In metres because the endpoints are already
     #: in the working CRS by then (invariant #1) — a degree-based fudge would mean

@@ -1011,6 +1011,10 @@ def aggregate(
         # Invariant #7: where each OD flow's mode came from (a column, the
         # single-mode default, or a documented regional split) — M2.
         "od_modes": dict(state.od_pairs.mode_info) if getattr(state, "od_pairs", None) is not None else None,
+        # Whether trip purposes were pooled, and the flows of each.
+        "od_purposes": (dict(state.od_pairs.purpose_info) or None)
+        if getattr(state, "od_pairs", None) is not None
+        else None,
         # Which OD flows the scope kept and dropped (Task E2).
         "od_scope": dict(state.od_pairs.scope_info) or None if getattr(state, "od_pairs", None) is not None else None,
         # Invariant #7: the network area the run routed on (Task E).

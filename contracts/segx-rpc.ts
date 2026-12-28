@@ -201,6 +201,7 @@ export interface ODColumns {
   category: string | null;
   mode: string | null;
   weight: string | null;
+  split_by_category: boolean;
   dest_id_precision_m: number;
   default_category: string;
   default_mode_by_category: Record<string, string>;
@@ -295,6 +296,14 @@ export interface StudyAreaStamp {
   n_segments_unknown_geometry: number;
   mass_inside: number;
   mass_outside: number;
+}
+
+/** ``provenance.od_purposes``: whether the OD trip purposes were pooled into one category. */
+export interface ODPurposesStamp {
+  pooled: boolean;
+  source: string;
+  n_purposes: number;
+  n_flows_by_purpose: Record<string, number>;
 }
 
 /** ``provenance.od_scope``: which OD flows ``od_columns.scope`` kept (Task E2). */

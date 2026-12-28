@@ -22,6 +22,13 @@ supply *any one* of (geom | WKT | lon+lat | id-ref) per endpoint.
 optional; missing ones fall back to the mapping's ``default_*`` values (and
 ``mode`` defaults to :meth:`ODColumnMapping.mode_for` of the row's category).
 
+Trip purposes are **pooled** by default (``od_columns.split_by_category = False``):
+once the purpose has picked each row's default mode, ``category`` becomes
+:data:`POOLED_CATEGORY` on every row and the original value moves to
+``trip_purpose``. Everything downstream partitions on ``category``, so this one
+column decides it for the spread analysis, routing, aggregation and metrics.
+:attr:`LoadedODPairs.purpose_info` records what was pooled.
+
 With no mode column and ``od_columns.default_mode_split.enabled`` (task M2),
 flows are distributed over walk / transit / drive with documented shares
 (:mod:`segx.data.mode_shares`) instead:
@@ -74,6 +81,12 @@ if TYPE_CHECKING:  # pragma: no cover
 
 Side = Literal["origin", "dest"]
 
+#: ``category`` of every OD flow when trip purposes are pooled.
+POOLED_CATEGORY = "all"
+#: How many purposes ``purpose_info`` counts one by one (the largest). A column
+#: mapped by mistake, an id for instance, must not flood the output metadata.
+_MAX_PURPOSES_LISTED = 50
+
 
 @dataclass(frozen=True, slots=True)
 class LoadedODPairs:
@@ -81,18 +94,24 @@ class LoadedODPairs:
 
     The active geometry on :attr:`gdf` is the **origin** point; the destination
     point lives on a parallel column ``dest_geom`` (also in the working CRS).
-    Other columns: ``origin_id`` (str), ``dest_id`` (str), ``category`` (str),
+    Other columns: ``origin_id`` (str), ``dest_id`` (str), ``category`` (str,
+    :data:`POOLED_CATEGORY` unless ``split_by_category``), ``trip_purpose`` (str,
+    the row's own category),
     ``mode`` (str), ``weight`` (float), ``mode_share`` (float, 1.0 unless a
     ``split`` divided the flow).
 
     :attr:`mode_info` says where ``mode`` came from: ``source`` (the provenance
     stamp ``od_mode_source``), and for a regional default the shares, method,
     table key and how many file rows became how many flows.
+
+    :attr:`purpose_info` says whether trip purposes were pooled, where they came
+    from, and how many kept flows (before a mode split) each one has.
     """
 
     gdf: gpd.GeoDataFrame
     mode_info: dict[str, Any] = field(default_factory=dict)
     scope_info: dict[str, Any] = field(default_factory=dict)
+    purpose_info: dict[str, Any] = field(default_factory=dict)
 
 
 def _endpoint_columns(
@@ -358,6 +377,8 @@ def load_od_pairs(
     if boundary is not None:
         out, scope_info = _apply_scope(out, boundary, settings, demographics)
 
+    purpose_info = _purpose_info(out["category"], mapping, from_column=mapping.category in cols)
+
     out["mode_share"] = 1.0
     if regional is not None:
         class_cols = [
@@ -382,7 +403,24 @@ def load_od_pairs(
             }
         )
 
-    return LoadedODPairs(gdf=out, mode_info=mode_info, scope_info=scope_info)
+    # Last on purpose: the default mode and the ``assign`` draw above still read
+    # the purpose, so pooling changes no flow's mode or route.
+    out["trip_purpose"] = out["category"]
+    if not mapping.split_by_category:
+        out["category"] = POOLED_CATEGORY
+
+    return LoadedODPairs(gdf=out, mode_info=mode_info, scope_info=scope_info, purpose_info=purpose_info)
+
+
+def _purpose_info(purpose: pd.Series, mapping: ODColumnMapping, *, from_column: bool) -> dict[str, Any]:
+    """The ``od_purposes`` provenance stamp: pooled or not, and the flows per purpose."""
+    counts = purpose.value_counts()
+    return {
+        "pooled": not mapping.split_by_category,
+        "source": f"column:{mapping.category}" if from_column else f"default:{mapping.default_category}",
+        "n_purposes": int(len(counts)),
+        "n_flows_by_purpose": {str(p): int(n) for p, n in counts.head(_MAX_PURPOSES_LISTED).items()},
+    }
 
 
 def resolve_scope(settings: Settings, boundary: LoadedBoundary) -> str:

@@ -104,7 +104,9 @@ The architecture is shaped by seven rules; code comments refer to them by number
 5. **Metrics are plugins.** Each measure is a registered `Metric` subclass and never
    touches routing or aggregation.
 6. **Aggregation is streaming, partitioned by `(mode, category, binding)`.** No
-   per-trajectory storage in the hot path.
+   per-trajectory storage in the hot path. For OD flows `category` is the trip purpose,
+   pooled into `all` unless `od_columns.split_by_category = true`; POI categories always
+   stay apart.
 7. **An approximate transit run is labelled, never disguised.** OSM has no
    timetables, so an OSM-derived run is stamped `transit_source = "osm_assumed"`.
    Inferred properties of an edge (its `layer`, its street-space `corridor`) travel

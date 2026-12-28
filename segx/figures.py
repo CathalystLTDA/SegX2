@@ -5,7 +5,7 @@ drew, from the same in-memory stage results, generalised so any run can use it:
 
 * every **attribute** of the demographic schema, with its own class labels
   (the demo assumed one ``income`` attribute with ``low/mid/high``);
-* every **partition** ``(binding, category)`` present — ``od/commute``,
+* every **partition** ``(binding, category)`` present — ``od/all``,
   ``nearest/parks``, ``catchment/parks``, … (the demo drew ``od`` only);
 * drawn in bulk: each edge is one stroke of a ``LineCollection`` and route maps
   draw at most ``figures.max_routes`` trajectories (a seeded sample, stated in the

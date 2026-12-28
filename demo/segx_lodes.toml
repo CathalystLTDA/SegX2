@@ -39,6 +39,7 @@ dest_id_ref   = "wGEOID"         # 15-digit work block GEOID -> joined to geomet
 weight        = "S000"           # total workers in the flow; synthesised = SE01+SE02+SE03
 mode          = "mode"           # travel mode per flow: car/bus/subway/walk (see below)
 default_category = "commute"
+# split_by_category = true        # one partition per trip purpose; default: all pooled into "all"
 
 # Used only when the OD file has NO `mode` column. LODES has none, so the runner
 # synthesises one with --mode-split (default car/bus/subway/walk); the labels are

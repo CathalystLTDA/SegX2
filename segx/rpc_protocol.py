@@ -263,6 +263,7 @@ class ODColumns(TypedDict):
     category: str | None
     mode: str | None
     weight: str | None
+    split_by_category: bool  # false = every trip purpose pooled into category "all"
     dest_id_precision_m: float
     default_category: str
     default_mode_by_category: dict[str, str]
@@ -393,6 +394,15 @@ class ODScopeStamp(TypedDict):
     n_kept_outside_origins_without_demographics: int
 
 
+class ODPurposesStamp(TypedDict):
+    """``provenance.od_purposes``: whether the OD trip purposes were pooled into one category."""
+
+    pooled: bool
+    source: str  # "column:<name>" | "default:<category>"
+    n_purposes: int
+    n_flows_by_purpose: dict[str, int]  # kept flows, before a mode split; the 50 largest
+
+
 class Conservation(TypedDict):
     emitted: float
     deposited: float
@@ -420,7 +430,7 @@ class Artifact(TypedDict):
 
 
 class FigureFailure(TypedDict):
-    file: str  # "segments/od-commute/diversity_sex.png"
+    file: str  # "segments/od-all/diversity_sex.png"
     error: str
 
 
@@ -610,6 +620,7 @@ EXPORTED_TYPES: tuple[type, ...] = (
     SnappingAudit,
     NetworkExtentStamp,
     StudyAreaStamp,
+    ODPurposesStamp,
     ODScopeStamp,
     Conservation,
     DiversityStat,
