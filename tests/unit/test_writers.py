@@ -58,9 +58,9 @@ def _read_segments(outputs) -> pd.DataFrame:
 
 def test_rail_segments_are_a_layer_of_their_own(written) -> None:
     aggregation, outputs = written
-    assert outputs.layers == ["transit_rail_line", "transit_street"]
-    rail = pyogrio.read_dataframe(outputs.segments_path, layer="transit_rail_line")
-    street = pyogrio.read_dataframe(outputs.segments_path, layer="transit_street")
+    assert outputs.layers == ["all_rail_line", "all_street"]
+    rail = pyogrio.read_dataframe(outputs.segments_path, layer="all_rail_line")
+    street = pyogrio.read_dataframe(outputs.segments_path, layer="all_street")
     assert set(rail["layer"]) == {"rail_line"} and (rail["u"] < 0).all()
     assert set(street["layer"]) == {"street"} and (street["u"] >= 0).all()
 
@@ -113,7 +113,7 @@ def test_provenance_is_in_both_files(written) -> None:
         assert "settings_json" in meta
     assert json.loads(gpkg_meta["metrics_enabled"]) == aggregation.stats["metrics_enabled"]
     # and on each line layer, for QGIS's metadata panel
-    layer_meta = pyogrio.read_info(outputs.segments_path, layer="transit_street")["layer_metadata"]
+    layer_meta = pyogrio.read_info(outputs.segments_path, layer="all_street")["layer_metadata"]
     assert layer_meta["transit_source"] == "gtfs"
     assert "settings_json" not in layer_meta
 

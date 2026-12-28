@@ -1,7 +1,7 @@
 """Visual validation of the P7.2 canonical street space (corridor matching).
 
 Renders four figures, each answering one question a reader will actually ask
-before trusting `cross_mode_exposure`:
+before trusting the pooled travel modes:
 
 1. ``01_three_graphs.png``   — are ``walk`` and ``drive`` really different
    geometries? (side by side, then overlaid)

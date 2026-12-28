@@ -48,10 +48,7 @@ zip's hash + bbox.
 
 LODES is a **flow** table: it says how many workers go from block A to block B,
 never **how**. Without that information every flow falls into the default mode
-(`commute = car`), the engine runs with a single mode and the
-`cross_mode_exposure` metric becomes an **exact copy** of `exposure` — the
-dangerous failure mode, because it does not show up as zero, it shows up as "the
-modes never meet".
+(`commute = car`) and the engine runs with a single mode: there is nothing to pool.
 
 That is why the runner **synthesises** the column with `--mode-split`:
 
@@ -122,7 +119,7 @@ uv run python demo/run_demo.py \
 - **`--od-only`** runs **only** binding C (home→work). It turns off the access
   bindings (`nearest` and `catchment`) *and* the POI fetch — no category is
   requested, so nothing is downloaded from Overpass. It is also the only binding
-  where `cross_mode_exposure` is non-trivial: the access bindings use a single
+  where travel modes mix: the access bindings use a single
   `routing.access_mode`, so they contribute one mode only.
 - **`--transit`** turns on public transport as a third mode (merged walk ⊕
   transit graph) and implies `--mode-split` (otherwise the graph is built and
@@ -169,7 +166,7 @@ Output files (P8, in `out/deliverables/`) — the same files `segx run` writes:
   `segx_metadata` (provenance: OSM date, transit source, window, parameters) and
   `segx_columns` (what each column is) tables come with it.
 - `metrics.xlsx` — each metric's network indicators, the per-group tables
-  (exposure, cross-mode exposure, fragmentation), `od_spread` and the audits.
+  (exposure, fragmentation), `od_spread` and the audits.
 - `od_spread_by_origin.csv` / `od_spread_overlap_by_origin.csv` — only when the OD
   file carries per-class columns.
 
@@ -204,22 +201,18 @@ P5 metrics — the five segregation measures, one output each (in `out/segments/
 - `segments/segregated_segments.png` — **most exclusive segments**: only those with
   `LQ ≥ metrics.exclusive_lq_threshold` (default `2`), coloured by group.
 - `charts/exposure_by_group.png` — **social exposure**: one value per group (not a
-  map) — the mean diversity each group meets along its trajectories. **One panel
-  per mode**: `mode` is a partition key, so each mode has its own value.
+  map) — the mean diversity each group meets along its trajectories, with every
+  travel mode pooled, plus **one panel per mode** in `metrics.separate_modes`.
 - `tables/<metric>_by_segment.csv` + `tables/<metric>_summary.csv` — each measure
   per segment and the matching network indicator.
 
-P7.1 metric — **cross-mode exposure** (`out/charts/` and `out/tables/`):
+P7.1 — **where the travel modes meet** (`out/tables/`):
 
-- `charts/cross_mode_exposure.png` — `exposure` **vs** `cross_mode_exposure` side
-  by side, one panel per observer mode. Always read the **pair**, never the second
-  number alone.
-- `tables/cross_mode_exposure_by_segment.csv` + `_summary.csv`.
 - `tables/cross_mode_audit.json` — the **join audit** (how many street segments
   carry more than one mode). It travels with the numbers because a join that found
-  nothing does **not** show up as zero: it shows up as
-  `cross_mode_exposure == exposure`, which reads as the finding "the modes never
-  meet". Without the audit the two cases cannot be told apart.
+  nothing does **not** show up as zero: it shows up as streets that do not mix,
+  which reads as the finding "the modes never meet". Without the audit the two
+  cases cannot be told apart.
 - `tables/cross_mode_segments_by_combination.csv` — the same audit **broken down
   by exact mode combination** (`walk`, `drive+walk`, `drive+transit+walk`, …), one
   row each, with the layer. It is what lets you *diagnose* a low join rate: 36 % of
@@ -256,15 +249,12 @@ table) and, with `--transit`, two more blocks:
   the merged graph (platforms / rides / transfers), stops without a street
   connector, and surface rides that did **not** match the street (those deposit no
   mass).
-- **P7.1 (cross-mode exposure)** — the join rate **before** the numbers, and an
+- **P7.1 (travel modes sharing a street)** — the join rate, and an
   explicit warning if several modes are present but no segment is shared.
 
-What to expect from the P7.1 block and **not** mistake for a bug:
-`cross_mode_exposure` can come out **below** `exposure` (if the incoming mode is
-more concentrated), and the effect is strongly **asymmetric** — in the Center City
-reference run `walk` rises a lot (1.02 → 1.15) and `drive` barely moves
-(1.20 → 1.21), because a few pedestrians do not move the count of an avenue full
-of cars, but the reverse does.
+What to expect from `--cross-mode-factor` and **not** mistake for a bug: a higher
+factor can **lower** `exposure` (if the incoming mode is more concentrated), and the
+factor changes `exposure` only, never the maps.
 
 ## Quick tweaks (`--set`, same as the CLI)
 

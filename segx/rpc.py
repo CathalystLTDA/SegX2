@@ -78,7 +78,15 @@ from typing import Any, TextIO
 # Importing entropy registers the P4 metrics (``diversity`` etc.) so ``describe``
 # reports them as available — same registration side-effect the orchestrator uses.
 import segx.metrics.entropy  # noqa: E402,F401
-from segx.config import DEFAULT_POI_PRESETS, DemographicSchema, NetworkExtentConfig, ODColumnMapping, Settings
+from segx.aggregation.mode_pool import POOLED_MODE
+from segx.config import (
+    DEFAULT_POI_PRESETS,
+    CrossModeConfig,
+    DemographicSchema,
+    NetworkExtentConfig,
+    ODColumnMapping,
+    Settings,
+)
 from segx.data.mode_shares import load_table as load_mode_share_table
 from segx.data.mode_shares import preview_mode_share
 from segx.errors import OperationCancelled, SegXError
@@ -87,6 +95,7 @@ from segx.io.inspect import inspect_layer, layer_preview, od_modes
 from segx.io.writers import build_provenance
 from segx.metrics.registry import available_metrics, get_metric
 from segx.network.builder import osm_snapshot_date
+from segx.network.registry import KNOWN_MODES
 from segx.orchestrator import PIPELINE_STAGES, RunResult, run_pipeline
 from segx.progress import ProgressEvent
 
@@ -325,6 +334,11 @@ def _describe() -> dict[str, Any]:
                 "od_scopes": ["auto", "all", "study", "touches_study", "network"],
             },
         },
+        "travel_modes": {
+            "modes": sorted(KNOWN_MODES),
+            "default_factor": CrossModeConfig().factor,
+            "factor_metrics": ["exposure"],
+        },
         "poi_presets": {name: {"tags": tags} for name, tags in DEFAULT_POI_PRESETS.items()},
         "demographics_default": {
             "attribute_source": default_schema.attribute_source,
@@ -393,6 +407,29 @@ class _RunLogHandler(logging.Handler):
             )
 
 
+def _pooled_segments(edge_table) -> int:
+    """Reported segments per partition, each counted once however many separate modes were asked for."""
+    pooled = edge_table[edge_table["mode"] == POOLED_MODE]
+    return int(len(pooled[["category", "binding", "u", "v", "key"]].drop_duplicates()))
+
+
+def _diversity_summary(diversity) -> dict[str, Any]:
+    """Per binding, over the pooled rows only: a separate mode repeats people those already hold."""
+    if diversity is None or diversity.empty:
+        return {}
+    out: dict[str, Any] = {}
+    for binding, sub in diversity[diversity["mode"] == POOLED_MODE].groupby("binding"):
+        values = sub["diversity"].dropna()
+        if len(values):
+            out[str(binding)] = {
+                "n": int(len(values)),
+                "min": float(values.min()),
+                "mean": float(values.mean()),
+                "max": float(values.max()),
+            }
+    return out
+
+
 def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
     """The JSON reply for a finished run: counts, audits, provenance, artifacts.
 
@@ -412,19 +449,6 @@ def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
     led = aggregation.ledger
     conservation_ok = abs(led.emitted - led.deposited - led.unreachable) < 1e-6
 
-    diversity_summary: dict[str, Any] = {}
-    dv = aggregation.metrics.get("diversity")
-    if dv is not None and not dv.empty:
-        for binding, sub in dv.groupby("binding"):
-            vals = sub["diversity"].dropna()
-            if len(vals):
-                diversity_summary[str(binding)] = {
-                    "n": int(len(vals)),
-                    "min": float(vals.min()),
-                    "mean": float(vals.mean()),
-                    "max": float(vals.max()),
-                }
-
     return {
         "crs": state.boundary.crs,
         "snapshot_date": osm_snapshot_date(settings),
@@ -437,7 +461,7 @@ def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
             "origins": int(len(origins)),
             "origins_unresolved": unresolved,
             "trajectories": int(len(routing.trajectories)),
-            "segments": int(aggregation.stats["n_segments"]),
+            "segments": _pooled_segments(aggregation.edge_table),
             "partitions": int(len(aggregation.stats["partitions"])),
         },
         "reachability": routing.stats,  # per-binding reachable/unreachable + reasons + snapping audit
@@ -447,7 +471,7 @@ def _assemble_result(settings: Settings, run: RunResult) -> dict[str, Any]:
             "unreachable": float(led.unreachable),
             "ok": conservation_ok,
         },
-        "diversity": diversity_summary,
+        "diversity": _diversity_summary(aggregation.metrics.get("diversity")),
         # P7.5. `null` is the ordinary case, not a failure: the analysis needs
         # per-class counts on each OD flow, which most inputs do not carry.
         "od_spread": (

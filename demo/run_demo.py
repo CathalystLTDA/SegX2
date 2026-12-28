@@ -80,13 +80,13 @@ def _parse_overrides(items: list[str]) -> dict[str, object]:
 
 
 # --------------------------------------------------------------------------- #
-# Travel mode on the OD file (what makes `cross_mode_exposure` non-trivial)     #
+# Travel mode on the OD file (what gives the travel modes something to mix)     #
 # --------------------------------------------------------------------------- #
 # LODES is a *flow* table: it says how many workers go from block A to block B,
 # never how they get there. The engine's `od_columns.mode` column is the seam
 # where real modal data (a household travel survey, a smart-card OD matrix)
-# enters, and `cross_mode_exposure` (P7.1) is trivial without it — with a single
-# mode it reduces exactly to `exposure`. So the demo *synthesises* the column.
+# enters; without it every flow travels by one mode and there is nothing to pool.
+# So the demo *synthesises* the column.
 #
 # It is synthesised, so it is LABELLED (invariant #7's discipline): the shares
 # and the seed are written next to the CSV in `od_clip_modes.json`, printed to
@@ -267,7 +267,7 @@ def _prepare_inputs(
                     "source": "synthetic_hashed_split",
                     "why": (
                         "LODES is a flow table with no travel mode; the column is invented so the "
-                        "multi-mode machinery (transit routing, cross_mode_exposure) has something "
+                        "multi-mode machinery (transit routing, pooled modes) has something "
                         "to work on. Modal numbers from this run describe the engine, not the city."
                     ),
                     "target_split": mode_split,
@@ -929,8 +929,7 @@ def _plot_od_maps(state, routing, settings: Settings, out_dir: Path) -> None:
     )
 
     # P7: the same commutes coloured by *travel mode* — only interesting once the
-    # OD file carries a mode column, which is also the precondition for
-    # `cross_mode_exposure` being anything other than a copy of `exposure`.
+    # OD file carries a mode column.
     modes = {f[3] for f in flows}
     if len(modes) > 1:
         _plot_one_od_map(
@@ -1668,78 +1667,16 @@ def _chart_exposure_by_group(aggregation, settings: Settings, out_path: Path, *,
     print(f"chart written to {out_path}")
 
 
-def _chart_cross_mode_exposure(aggregation, settings: Settings, out_path: Path, *, binding: str = "od") -> None:
-    """Chart: `exposure` vs `cross_mode_exposure` per group, one panel per mode (P7.1).
-
-    `exposure` measures the diversity a group meets among **its own mode's**
-    travellers; `cross_mode_exposure` re-reads the same edge table counting the
-    other modes on the same street at `metrics.cross_mode.factor` (default 0.5).
-    Read the *pair*, never the second number alone. Three things to expect and
-    not mistake for bugs:
-
-    * the two bars being equal is what a **failed join** looks like as well as
-      what "the modes never meet" looks like — check the cross-mode audit block
-      printed above (``stats["cross_mode"]``) before believing either;
-    * cross-mode exposure can land *below* plain exposure, when the mode joining
-      in is more concentrated than the one observing;
-    * the effect is strongly asymmetric — a handful of bus riders barely move
-      the pedestrians' number while the pedestrians dominate theirs.
-    """
-    try:
-        import matplotlib.pyplot as plt
-        import numpy as np
-    except ImportError:
-        return
-    if "cross_mode_exposure" not in aggregation.metrics:
-        return
-    attr = settings.demographics.attributes[0].name
-    classes = settings.demographics.attributes[0].class_labels
-
-    def _prep(name: str):
-        df = aggregation.metrics[name]
-        return df[(df["binding"] == binding) & (df["attribute"] == attr)]
-
-    base, cross = _prep("exposure"), _prep("cross_mode_exposure")
-    if cross.empty:
-        print(f"no {binding} cross_mode_exposure values — skipping chart.")
-        return
-    modes = list(dict.fromkeys(cross["mode"]))
-
-    fig, axes = plt.subplots(1, len(modes), figsize=(4.2 * len(modes) + 1.5, 5), squeeze=False, sharey=True)
-    x = np.arange(len(classes))
-    for ax, mode in zip(axes[0], modes, strict=True):
-        b = {str(r["class"]): float(r["exposure"]) for _, r in base[base["mode"] == mode].iterrows()}
-        c = {str(r["class"]): float(r["cross_mode_exposure"]) for _, r in cross[cross["mode"] == mode].iterrows()}
-        ax.bar(x - 0.2, [b.get(k, np.nan) for k in classes], 0.4, label="exposure (own mode)", color="#4c72b0")
-        ax.bar(x + 0.2, [c.get(k, np.nan) for k in classes], 0.4, label="cross-mode", color="#00c2d1")
-        ax.set_xticks(x, classes)
-        ax.set_title(f"observer mode: {mode}", fontsize=10)
-    axes[0][0].set_ylabel("mean segment diversity encountered (bits)")
-    axes[0][0].legend(fontsize=8, framealpha=0.9)
-    factor = settings.metrics.cross_mode.factor
-    fig.suptitle(
-        f"SegX — social exposure with and without cross-mode co-presence ({binding}, {attr})\n"
-        f"P7.1: other modes on the same street counted at factor={factor:g}  "
-        "(equal bars = the modes never share a segment — check the audit)",
-        fontsize=11,
-    )
-    fig.tight_layout()
-    fig.savefig(out_path, dpi=150)
-    plt.close(fig)
-    print(f"chart written to {out_path}")
-
-
 def _print_cross_mode_summary(aggregation, settings: Settings, *, binding: str = "od") -> None:
-    """Console block for `cross_mode_exposure` + the audit that makes it readable.
+    """Console block for the audit that makes pooled travel modes readable.
 
-    The audit matters more than the metric: a cross-mode join that found nothing
-    does not surface as a zero, it surfaces as ``cross_mode_exposure ==
-    exposure``, which reads like the finding "the modes never meet" (P7.1).
-    So the join rate is printed first, and a zero rate is called out.
+    Modes that never joined do not surface as a zero, they surface as streets that
+    do not mix, which reads like the finding "the modes never meet" (P7.1). So the
+    join rate is printed, and a zero rate is called out.
     """
     audit = aggregation.stats.get("cross_mode", {})
     print("\n" + "=" * 64)
-    print("P7.1 - cross-mode exposure (co-presence between travel modes)")
+    print("P7.1 - travel modes sharing a street")
     print("=" * 64)
     n_modes = audit.get("n_modes_present", 0)
     rate = audit.get("cross_mode_join_rate", 0.0)
@@ -1774,11 +1711,11 @@ def _print_cross_mode_summary(aggregation, settings: Settings, *, binding: str =
     if "n_surface_rides_unmatched" in audit:
         print(f"  surface rides not map-matched : {audit['n_surface_rides_unmatched']}")
     if n_modes <= 1:
-        print("  -> one mode only: cross_mode_exposure is identical to exposure by construction.")
-        print("     Give the OD file a `mode` column (--mode-split) to make it non-trivial.")
+        print("  -> one mode only: there is nothing to pool.")
+        print("     Give the OD file a `mode` column (--mode-split) to have several.")
     elif rate == 0.0:
         print("  -> WARNING: several modes, but no street segment carries more than one of them.")
-        print("     Every value below equals plain `exposure`. That may be the finding, or it may")
+        print("     Pooling them mixed nothing. That may be the finding, or it may")
         print("     mean the per-mode edge ids never matched (walk/drive graphs are simplified")
         print("     independently, so their (u, v, key) spaces can diverge). Do not report it as")
         print("     'the modes never meet' without checking.")
@@ -1786,9 +1723,9 @@ def _print_cross_mode_summary(aggregation, settings: Settings, *, binding: str =
     # The join rate broken out by *which* modes met. A single percentage cannot
     # tell "36 % of streets are pedestrian side-streets" from "36 % of streets
     # are where the id spaces failed to match"; this table can.
-    from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
+    from segx.aggregation.mode_audit import cross_mode_combination_counts
 
-    combos = cross_mode_combination_counts(aggregation.edge_table)
+    combos = cross_mode_combination_counts(aggregation.mode_table)
     if not combos.empty:
         total = int(combos["n_segments"].sum())
         print("\n  segments by exact mode combination (a segment is counted once):")
@@ -1798,23 +1735,6 @@ def _print_cross_mode_summary(aggregation, settings: Settings, *, binding: str =
             print(f"    {str(r['layer']):<10}{str(r['modes']):<26}{n:>9}   {n / total:>5.1%}")
         print(f"    {'':<10}{'TOTAL':<26}{total:>9}")
 
-    attr = settings.demographics.attributes[0].name
-    cme = aggregation.metrics.get("cross_mode_exposure")
-    exp = aggregation.metrics.get("exposure")
-    if cme is None or cme.empty:
-        print("=" * 64 + "\n")
-        return
-    cme = cme[(cme["binding"] == binding) & (cme["attribute"] == attr)]
-    exp = exp[(exp["binding"] == binding) & (exp["attribute"] == attr)]
-    lookup = {(str(r["mode"]), str(r["class"])): float(r["exposure"]) for _, r in exp.iterrows()}
-    print(f"\n  per group ({binding}, {attr}) — exposure -> cross-mode exposure:")
-    for mode in dict.fromkeys(cme["mode"]):
-        parts = []
-        for _, r in cme[cme["mode"] == mode].iterrows():
-            klass = str(r["class"])
-            before = lookup.get((str(mode), klass), float("nan"))
-            parts.append(f"{klass}: {before:.2f}->{float(r['cross_mode_exposure']):.2f}")
-        print(f"    {str(mode):8s}  " + "   ".join(parts))
     print("=" * 64 + "\n")
 
 
@@ -1893,22 +1813,20 @@ def _export_p5_tables(aggregation, settings: Settings, tables_dir: Path) -> None
         "dominant_trajectories",
         "segregated_trajectories",
         "exposure",
-        "cross_mode_exposure",  # P7.1
     ]
     for name in p5:
         if name in aggregation.metrics:
             aggregation.metrics[name].to_csv(tables_dir / f"{name}_by_segment.csv", index=False)
         if name in aggregation.summaries and not aggregation.summaries[name].empty:
             aggregation.summaries[name].to_csv(tables_dir / f"{name}_summary.csv", index=False)
-    # The cross-mode join audit travels with the numbers it qualifies: a reader
-    # who has `cross_mode_exposure_by_segment.csv` and not this file cannot tell
-    # a real "the modes don't meet" from an id-space mismatch (P7.1).
+    # The cross-mode join audit travels with the numbers it qualifies: without it a
+    # reader cannot tell a real "the modes don't meet" from an id-space mismatch (P7.1).
     audit = aggregation.stats.get("cross_mode")
     if audit:
         (tables_dir / "cross_mode_audit.json").write_text(json.dumps(audit, indent=2, default=str), encoding="utf-8")
-    from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
+    from segx.aggregation.mode_audit import cross_mode_combination_counts
 
-    combos = cross_mode_combination_counts(aggregation.edge_table)
+    combos = cross_mode_combination_counts(aggregation.mode_table)
     if not combos.empty:
         combos.to_csv(tables_dir / "cross_mode_segments_by_combination.csv", index=False)
     print(f"P5 tables written to {tables_dir}")
@@ -2368,8 +2286,8 @@ def main() -> None:
         action="store_true",
         help=(
             "Route ONLY the home→work OD pairs: turns off the nearest-POI and catchment bindings "
-            "and fetches no POIs at all. Faster, and the only binding for which cross_mode_exposure "
-            "is non-trivial (the access bindings all use one routing.access_mode)."
+            "and fetches no POIs at all. Faster, and the only binding where travel modes "
+            "mix (the access bindings all use one routing.access_mode)."
         ),
     )
     # --- travel mode on the OD file (P7 / P7.1) ---
@@ -2419,8 +2337,8 @@ def main() -> None:
         type=float,
         default=None,
         help=(
-            "Weight given to another mode's mass in cross_mode_exposure (default 0.5). "
-            "0 reproduces `exposure` exactly; 1 pools every mode as one crowd."
+            "Weight given to the people travelling by another mode in `exposure` (default 1). "
+            "1 counts every mode the same; 0 means the modes never meet."
         ),
     )
     p.add_argument(
@@ -2576,7 +2494,7 @@ def main() -> None:
     if on("diversity"):
         _print_p4_summary(aggregation)
     _print_p5_summary(aggregation, settings)
-    if on("cross_mode_exposure"):
+    if on("exposure"):
         _print_cross_mode_summary(aggregation, settings)
     if on("path_fragmentation"):
         _print_fragmentation_summary(aggregation, settings)
@@ -2635,8 +2553,6 @@ def main() -> None:
         _plot_segregated_segments(state, aggregation, settings, out["segments"] / "segregated_segments.png")
     if on("exposure"):
         _chart_exposure_by_group(aggregation, settings, out["charts"] / "exposure_by_group.png")
-    # ---- P7.1 cross-mode exposure ----
-    _chart_cross_mode_exposure(aggregation, settings, out["charts"] / "cross_mode_exposure.png")
     _export_p5_tables(aggregation, settings, out["tables"])
     # ---- P7.3 path fragmentation ----
     _chart_path_fragmentation(aggregation, settings, out["charts"] / "path_fragmentation.png")

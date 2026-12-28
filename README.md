@@ -13,7 +13,8 @@ boundary + demographics (+ OD flows)
    → street networks (walk, drive, optional public transport) from OSM, cached
    → origins with a demographic vector per class
    → trajectories: nearest POI · all POIs within a budget · OD pairs
-   → per-segment sums of people per class, per (mode, category, binding)
+   → per-segment sums of people per class, per (mode, category, binding);
+     travel modes then pooled into one crowd per street (`metrics.separate_modes` keeps chosen ones too)
    → segregation metrics
    → segments.gpkg (QGIS) + metrics.xlsx
 ```
@@ -59,8 +60,8 @@ it is stamped into the outputs.
 
 | file | contents |
 | --- | --- |
-| `segments.gpkg` | one line layer per mode and track type (`walk_street`, `drive_street`, `transit_street`, `transit_rail_line`). Per segment: people per class, `n_paths`, and every per-segment metric. Two extra tables: `segx_metadata` (provenance) and `segx_columns` (what each column means) |
-| `metrics.xlsx` | network-wide indicator of each metric; per-group tables (exposure, cross-mode exposure, fragmentation); OD destination spread; audits (mass conservation, reachability, where the modes meet, fragmentation coverage) |
+| `segments.gpkg` | one line layer per track type with every travel mode pooled (`all_street`, `all_rail_line`), plus one per mode in `metrics.separate_modes` (`walk_street`, …). Per segment: people per class, `n_paths`, and every per-segment metric. Two extra tables: `segx_metadata` (provenance) and `segx_columns` (what each column means) |
+| `metrics.xlsx` | network-wide indicator of each metric; per-group tables (exposure, fragmentation); OD destination spread; audits (mass conservation, reachability, where the modes meet, fragmentation coverage) |
 | `od_spread_*.csv` | destinations per origin per class, when the OD file carries per-class columns |
 
 Both files carry the run's **provenance**: OSM snapshot date, transit source
@@ -81,8 +82,7 @@ Each metric is a plugin (`segx/metrics/`). Any of them can be switched off with
 | `intergroup_contact` | segment | probability that two people on the segment belong to different groups |
 | `dominant_trajectories` | segment | dominant group, and by how much it dominates |
 | `segregated_trajectories` | segment | location quotient; segments exclusive to one group |
-| `exposure` | group | diversity each group meets along its trajectories |
-| `cross_mode_exposure` | group | the same, also counting other modes on the same street |
+| `exposure` | group | diversity each group meets along its trajectories; other travel modes count at `metrics.cross_mode.factor` (default 1) |
 | `path_fragmentation` | group | fractal dimension of trajectories (box counting), plus detour and length |
 
 Formulas and a hand-checked example: [`reports/metric-formulas.md`](reports/metric-formulas.md).
@@ -104,7 +104,9 @@ The architecture is shaped by seven rules; code comments refer to them by number
 5. **Metrics are plugins.** Each measure is a registered `Metric` subclass and never
    touches routing or aggregation.
 6. **Aggregation is streaming, partitioned by `(mode, category, binding)`.** No
-   per-trajectory storage in the hot path.
+   per-trajectory storage in the hot path. For OD flows `category` is the trip purpose,
+   pooled into `all` unless `od_columns.split_by_category = true`; POI categories always
+   stay apart.
 7. **An approximate transit run is labelled, never disguised.** OSM has no
    timetables, so an OSM-derived run is stamped `transit_source = "osm_assumed"`.
    Inferred properties of an edge (its `layer`, its street-space `corridor`) travel

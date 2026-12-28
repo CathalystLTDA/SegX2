@@ -2,7 +2,7 @@
 
 When an OD file says nothing about how people travel, the run used to send every
 flow down one graph (``commute → car``). That puts 100 % of the mass on the car
-network and makes ``cross_mode_exposure`` trivial. This module supplies a
+network and leaves the travel modes nothing to mix. This module supplies a
 documented split instead, from two sources:
 
 * **ModalShare** — the dataset behind Prieto-Curiel & Ospina, *"The ABC of

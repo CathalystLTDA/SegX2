@@ -5,8 +5,9 @@ drew, from the same in-memory stage results, generalised so any run can use it:
 
 * every **attribute** of the demographic schema, with its own class labels
   (the demo assumed one ``income`` attribute with ``low/mid/high``);
-* every **partition** ``(binding, category)`` present — ``od/commute``,
-  ``nearest/parks``, ``catchment/parks``, … (the demo drew ``od`` only);
+* every **partition** ``(binding, category)`` present — ``od/all``,
+  ``nearest/parks``, ``catchment/parks``, … (the demo drew ``od`` only) — with the
+  travel modes pooled, and again for each mode in ``metrics.separate_modes``;
 * drawn in bulk: each edge is one stroke of a ``LineCollection`` and route maps
   draw at most ``figures.max_routes`` trajectories (a seeded sample, stated in the
   title), since a city-wide catchment holds millions of paths.
@@ -14,7 +15,8 @@ drew, from the same in-memory stage results, generalised so any run can use it:
 Layout under the run's output folder::
 
     maps/                            routes: overview, nearest, catchment per category, OD
-    segments/<binding>-<category>/   per-segment metric maps
+    segments/<binding>-<category>/   per-segment metric maps, all travel modes
+    segments/<binding>-<category>-<mode>/   the same for one separate mode
     charts/<binding>-<category>/     per-group / distribution charts
     tables/                          CSV + JSON audits of the metric frames
 
@@ -36,6 +38,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from segx.aggregation.mode_pool import POOLED_MODE
 from segx.io.demographics import _slug
 from segx.io.writers import _edge_line, _find_edge
 from segx.progress import report
@@ -570,12 +573,14 @@ def _plot_od(canvas: _Canvas, flows: list[dict], weights: list[float], out: Path
 # --------------------------------------------------------------------------- #
 
 
-def _partition(frame, binding: str, category: str, attribute: str | None = None):
+def _partition(frame, binding: str, category: str, attribute: str | None = None, mode: str | None = None):
     if frame is None or frame.empty:
         return frame
     mask = frame["binding"] == binding
     if "category" in frame.columns:
         mask &= frame["category"] == category
+    if mode is not None:
+        mask &= frame["mode"] == mode
     if attribute is not None and "attribute" in frame.columns:
         mask &= frame["attribute"] == attribute
     return frame[mask]
@@ -696,6 +701,15 @@ def _plot_segregated(canvas, geo, df, attr, out: Path, where: str) -> bool:
 # --------------------------------------------------------------------------- #
 
 
+def _factor_note(settings: Settings) -> str:
+    """A second title line when other travel modes do not count the same in ``exposure``."""
+    weights = settings.metrics.cross_mode
+    if weights.factor == 1.0 and not weights.overrides:
+        return ""
+    pairs = "".join(f", {pair} {value:g}" for pair, value in sorted(weights.overrides.items()))
+    return f"\nother travel modes counted at {weights.factor:g}{pairs}"
+
+
 def _bars(ax, classes, heights, colours, fmt="{:.2f}") -> None:
     ax.bar(classes, heights, color=[colours[c] for c in classes], edgecolor="black")
     for i, h in enumerate(heights):
@@ -761,7 +775,7 @@ def _chart_per_mode(canvas, frames: dict[str, Any], attr, out: Path, *, ylabel: 
                 else:
                     ax.bar(x + (k - (len(series) - 1) / 2) * width, heights, width, label=col, color=_FALLBACK[k])
                     ax.set_xticks(x, classes)
-            ax.set_title(f"mode: {mode}", fontsize=10)
+            ax.set_title("all travel modes" if mode == POOLED_MODE else f"mode: {mode}", fontsize=10)
         axes[0].set_ylabel(ylabel)
         if len(series) > 1:
             axes[0].legend(fontsize=8)
@@ -779,7 +793,6 @@ _P5_METRICS = (
     "dominant_trajectories",
     "segregated_trajectories",
     "exposure",
-    "cross_mode_exposure",
 )
 
 
@@ -809,9 +822,10 @@ def _write_tables(aggregation, tables: Path) -> list[str]:
     if audit:
         (tables / "cross_mode_audit.json").write_text(json.dumps(audit, indent=2, default=str), encoding="utf-8")
         written.append("cross_mode_audit.json")
-    from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
+    from segx.aggregation.mode_audit import cross_mode_combination_counts
 
-    combos = cross_mode_combination_counts(aggregation.edge_table)
+    mode_table = getattr(aggregation, "mode_table", None)
+    combos = cross_mode_combination_counts(aggregation.edge_table if mode_table is None else mode_table)
     if not combos.empty:
         csv(combos, "cross_mode_segments_by_combination.csv")
     frag = aggregation.metrics.get("path_fragmentation")
@@ -831,12 +845,16 @@ def _write_tables(aggregation, tables: Path) -> list[str]:
 # --------------------------------------------------------------------------- #
 
 
-def _partitions(edge_table) -> list[tuple[str, str]]:
+def _partitions(edge_table) -> list[tuple[str, str, str]]:
+    """``(binding, category, mode)`` in drawing order; the pooled modes before the separate ones."""
     if edge_table is None or edge_table.empty:
         return []
-    pairs = edge_table[["binding", "category"]].drop_duplicates().itertuples(index=False, name=None)
+    keys = edge_table[["binding", "category", "mode"]].drop_duplicates().itertuples(index=False, name=None)
     order = {"od": 0, "nearest": 1, "catchment": 2}
-    return sorted(((str(b), str(c)) for b, c in pairs), key=lambda p: (order.get(p[0], 9), p[1]))
+    return sorted(
+        ((str(b), str(c), str(m)) for b, c, m in keys),
+        key=lambda p: (order.get(p[0], 9), p[1], p[2] != POOLED_MODE, p[2]),
+    )
 
 
 def render_figures(
@@ -918,12 +936,13 @@ def render_figures(
 
     # ---- segments/ + charts/: one folder per partition ----
     et = aggregation.edge_table
-    for binding, category in _partitions(et):
-        part = f"{binding}-{_slug(category)}"
-        where = f"{binding}, {category}"
+    for binding, category, mode in _partitions(et):
+        pooled = mode == POOLED_MODE
+        part = f"{binding}-{_slug(category)}" + ("" if pooled else f"-{_slug(mode)}")
+        where = f"{binding}, {category}" + ("" if pooled else f", {mode} only")
         for attr in attrs:
             a = _slug(attr.name)
-            edge_part = _partition(et, binding, category, attr.name)
+            edge_part = _partition(et, binding, category, attr.name, mode)
             counts_box: dict[str, dict] = {}
 
             def dominant(p, ep=edge_part, at=attr, w=where, box=counts_box):
@@ -937,9 +956,9 @@ def render_figures(
                 lambda p, at=attr, w=where, box=counts_box: _chart_counts(canvas, box.get("counts", {}), at, p, w),
             )
 
-            def scalar(metric, col, cmap, label, title, vmax=None, at=attr, b=binding, c=category):
+            def scalar(metric, col, cmap, label, title, vmax=None, at=attr, b=binding, c=category, m=mode):
                 def draw(p):
-                    df = _partition(metrics.get(metric), b, c, at.name)
+                    df = _partition(metrics.get(metric), b, c, at.name, m)
                     return (
                         df is not None
                         and not df.empty
@@ -963,8 +982,8 @@ def render_figures(
                 add(
                     "charts",
                     f"{part}/diversity_distribution_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, w=where: _chart_histogram(
-                        canvas, _partition(metrics["diversity"], b, c, at.name), p, w
+                    lambda p, at=attr, b=binding, c=category, m=mode, w=where: _chart_histogram(
+                        canvas, _partition(metrics["diversity"], b, c, at.name, m), p, w
                     ),
                 )
             if "experienced_segregation" in metrics:
@@ -997,18 +1016,20 @@ def render_figures(
                 add(
                     "segments",
                     f"{part}/dominant_trajectories_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, w=where: _plot_dominant_trajectories(
-                        canvas, geo, _partition(metrics["dominant_trajectories"], b, c, at.name), at, p, w
+                    lambda p, at=attr, b=binding, c=category, m=mode, w=where: _plot_dominant_trajectories(
+                        canvas, geo, _partition(metrics["dominant_trajectories"], b, c, at.name, m), at, p, w
                     ),
                 )
             if "segregated_trajectories" in metrics:
                 add(
                     "segments",
                     f"{part}/segregated_segments_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, w=where: _plot_segregated(
-                        canvas, geo, _partition(metrics["segregated_trajectories"], b, c, at.name), at, p, w
+                    lambda p, at=attr, b=binding, c=category, m=mode, w=where: _plot_segregated(
+                        canvas, geo, _partition(metrics["segregated_trajectories"], b, c, at.name, m), at, p, w
                     ),
                 )
+            if not pooled:
+                continue  # the per-group charts below already hold one panel per mode
             if "exposure" in metrics:
                 add(
                     "charts",
@@ -1019,24 +1040,7 @@ def render_figures(
                         at,
                         p,
                         ylabel="mean segment diversity encountered (bits)",
-                        title=f"SegX — social exposure per {at.name} group ({w})",
-                    ),
-                )
-            if "cross_mode_exposure" in metrics and "exposure" in metrics:
-                add(
-                    "charts",
-                    f"{part}/cross_mode_exposure_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, w=where: _chart_per_mode(
-                        canvas,
-                        {
-                            "exposure": _partition(metrics["exposure"], b, c, at.name),
-                            "cross_mode_exposure": _partition(metrics["cross_mode_exposure"], b, c, at.name),
-                        },
-                        at,
-                        p,
-                        ylabel="mean segment diversity encountered (bits)",
-                        title=f"SegX — exposure with and without cross-mode co-presence ({w}, {at.name})\n"
-                        f"other modes counted at factor={settings.metrics.cross_mode.factor:g}",
+                        title=f"SegX — social exposure per {at.name} group ({w}){_factor_note(settings)}",
                     ),
                 )
             if "path_fragmentation" in metrics:

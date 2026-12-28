@@ -156,6 +156,14 @@ class NetworkInfo(TypedDict):
     extent: NetworkExtentOptions
 
 
+class TravelModesInfo(TypedDict):
+    """How the travel modes can be combined: ``metrics.cross_mode`` and ``metrics.separate_modes``."""
+
+    modes: list[str]
+    default_factor: float  # metrics.cross_mode.factor; acts on `factor_metrics` only
+    factor_metrics: list[str]
+
+
 class PoiPreset(TypedDict):
     """One POI category: an OSMnx/QuackOSM-style tag filter."""
 
@@ -263,6 +271,7 @@ class ODColumns(TypedDict):
     category: str | None
     mode: str | None
     weight: str | None
+    split_by_category: bool  # false = every trip purpose pooled into category "all"
     dest_id_precision_m: float
     default_category: str
     default_mode_by_category: dict[str, str]
@@ -287,6 +296,7 @@ class DescribeResult(TypedDict):
     pipeline_stages: list[str]
     metrics: list[MetricInfo]
     network: NetworkInfo
+    travel_modes: TravelModesInfo
     poi_presets: dict[str, PoiPreset]
     demographics_default: DemographicsDefault
     input_presets: dict[str, InputPreset]  # "ibge", "lodes"
@@ -393,6 +403,32 @@ class ODScopeStamp(TypedDict):
     n_kept_outside_origins_without_demographics: int
 
 
+class ModePoolStamp(TypedDict):
+    """``provenance.mode_pool``: which travel modes each pooled partition holds, and which are also apart."""
+
+    modes_pooled: dict[str, list[str]]  # "od/all" -> ["drive", "walk"]
+    separate_modes: list[str]  # written with rows and layers of their own
+    separate_modes_absent: list[str]  # asked for, but no partition mixes them with another mode
+
+
+class CrossModeWeightsStamp(TypedDict):
+    """``provenance.cross_mode_weights``: how much another travel mode counted, and where."""
+
+    applies_to: list[str]  # the metrics the factor changes
+    factor: float
+    overrides: dict[str, float]  # "drive|walk" -> factor, the two modes sorted
+    per_street_metrics_weight: float  # always 1
+
+
+class ODPurposesStamp(TypedDict):
+    """``provenance.od_purposes``: whether the OD trip purposes were pooled into one category."""
+
+    pooled: bool
+    source: str  # "column:<name>" | "default:<category>"
+    n_purposes: int
+    n_flows_by_purpose: dict[str, int]  # kept flows, before a mode split; the 50 largest
+
+
 class Conservation(TypedDict):
     emitted: float
     deposited: float
@@ -420,7 +456,7 @@ class Artifact(TypedDict):
 
 
 class FigureFailure(TypedDict):
-    file: str  # "segments/od-commute/diversity_sex.png"
+    file: str  # "segments/od-all/diversity_sex.png"
     error: str
 
 
@@ -610,6 +646,10 @@ EXPORTED_TYPES: tuple[type, ...] = (
     SnappingAudit,
     NetworkExtentStamp,
     StudyAreaStamp,
+    TravelModesInfo,
+    ModePoolStamp,
+    CrossModeWeightsStamp,
+    ODPurposesStamp,
     ODScopeStamp,
     Conservation,
     DiversityStat,

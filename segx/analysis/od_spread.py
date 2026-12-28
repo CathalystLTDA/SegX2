@@ -11,7 +11,8 @@ block reach four workplaces and the high-income workers of the same block reach
 forty, that is segregation visible in the commute matrix itself, before a single
 street is considered.
 
-The measures per ``(origin, category, attribute, class)``:
+The measures per ``(origin, category, attribute, class)`` — ``category`` is ``"all"``
+unless ``od_columns.split_by_category`` keeps trip purposes apart:
 
 ===========================  ====================================================
 ``n_destinations``           distinct destinations the class reaches from here.

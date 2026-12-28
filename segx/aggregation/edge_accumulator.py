@@ -112,7 +112,7 @@ class EdgeAccumulator:
         # P7.2: ``edge -> CorridorInfo`` — the canonical street space the edge sits
         # in, from :mod:`segx.network.street_space`. Exactly the same contract as
         # ``_layers``: a property of the edge, a passthrough column, and *never* a
-        # partition key. It is what lets ``cross_mode_exposure`` pool a car on the
+        # partition key. It is what lets ``mode_pool`` put a car on the
         # roadway with a pedestrian on the separately-mapped sidewalk beside it.
         self._corridors: dict[EdgeId, CorridorInfo] = (
             {canonical_edge(edge): info for edge, info in edge_corridors.items()} if edge_corridors else {}
@@ -266,7 +266,7 @@ class EdgeAccumulator:
         ``rail_line`` edge; the writers split GeoPackage layers on it and the
         metrics ignore it. ``corridor`` and ``length_m`` (P7.2) name the canonical
         street space the segment sits in and how long it is — the pair
-        ``cross_mode_exposure`` pools over, so a car and a pedestrian on the same
+        ``mode_pool`` pools over, so a car and a pedestrian on the same
         street meet even when they are on different OSM ways. Both are passthrough
         properties of the *edge*, never partition keys. Consumed by the metric
         plugins (:mod:`segx.metrics`).

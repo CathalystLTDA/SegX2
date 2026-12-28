@@ -16,6 +16,8 @@ import math
 import pytest
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator
+from segx.aggregation.mode_audit import cross_mode_stats
+from segx.aggregation.mode_pool import common_segments, pool_modes
 from segx.config import (
     CatchmentBindingConfig,
     DemographicAttribute,
@@ -27,7 +29,6 @@ from segx.config import (
     Settings,
     TransitConfig,
 )
-from segx.metrics.cross_mode_exposure import CrossModeExposureMetric, cross_mode_stats
 from segx.metrics.entropy import ShannonEntropyMetric, segment_diversity
 from segx.metrics.exposure import ExposureMetric
 from segx.network.transit import build_transit_graph, edge_layers, expand_transit_rides
@@ -354,7 +355,7 @@ def test_pandana_and_networkx_agree_on_the_merged_graph():
 
 
 # --------------------------------------------------------------------------- #
-# P7.1 — cross-mode exposure needs a genuinely multi-mode edge table            #
+# P7.1 — travel modes that meet need a genuinely multi-mode edge table          #
 # --------------------------------------------------------------------------- #
 
 
@@ -362,8 +363,7 @@ def _accumulate_multimode():
     """A walk commute alongside the two transit ones, in **one** accumulator.
 
     Every P7 fixture pins ``access_mode="transit"``, so until now no edge table in
-    the repo ever held more than one ``mode`` — and ``cross_mode_exposure`` is
-    identically ``exposure`` on a single-mode table. The walking pair rides the
+    the repo ever held more than one ``mode``. The walking pair rides the
     same bottom row as the bus (0 -> 3 is unique on this grid), so the two land on
     the same ``(u, v, key)`` and actually meet.
     """
@@ -396,23 +396,20 @@ def test_a_walk_and_a_bus_commute_share_a_street_segment():
     assert stats["cross_mode_join_rate"] > 0.0
 
 
-def test_cross_mode_exposure_differs_from_exposure_on_a_multimode_table():
-    """The whole point: with `mode` as a partition key the pedestrian and the bus
-    passenger on one avenue meet in no P5 metric. Here they do."""
+def test_the_factor_changes_exposure_on_a_multimode_table():
+    """With the modes apart, the pedestrian and the bus passenger on one avenue meet
+    in no metric. Here they do, by as much as the factor says."""
     settings, frame = _accumulate_multimode()
-    cross = CrossModeExposureMetric().compute(frame, settings)
-    plain = ExposureMetric().compute(frame, settings)
-
-    key = ["mode", "category", "binding", "attribute", "class"]
-    merged = cross.merge(plain, on=key, how="inner")
-    walk_low = merged[(merged["mode"] == "walk") & (merged["class"] == "low")].iloc[0]
-
-    # o3 walks (low 3, high 1) -> exposure H(3, 1); o1 rides the bus (low 4,
-    # high 0) down the same row, so at f = 0.5 the walker's effective vector is
-    # (3 + 2, 1) = (5, 1) -- *less* mixed than what walking alone reported.
-    assert float(walk_low["exposure"]) == pytest.approx(0.8112781244591328)
-    assert float(walk_low["cross_mode_exposure"]) == pytest.approx(0.6500224216483541)
-    assert float(walk_low["cross_mode_exposure"]) < float(walk_low["exposure"])
+    frame = frame[frame["layer"] == "street"]
+    # o3 walks (low 3, high 1) and o1 rides the bus (low 4, high 0) down the same
+    # row, so at f = 0.5 the walker sees (3 + 2, 1) = (5, 1) -- *less* mixed than
+    # the H(3, 1) that walking alone reports.
+    walk_only = ExposureMetric().compute(frame[frame["mode"] == "walk"], settings)
+    assert walk_only["exposure"].tolist() == pytest.approx([0.8112781244591328] * 2)
+    half = settings._with_overrides({"metrics.cross_mode.factor": 0.5})
+    out = ExposureMetric().compute(pool_modes(frame), half, mode_table=frame).set_index("class")["exposure"]
+    # the metro rider (o2) is left out, so `high` is on foot only and reads the walker's view
+    assert out["high"] == pytest.approx(0.6500224216483541)
 
 
 def test_an_infrequent_line_leaves_riders_on_foot_end_to_end():
@@ -484,7 +481,7 @@ def test_every_mode_pair_meets_once_the_corridor_is_resolved():
     sidewalk layer, and cars are on the grid. Before P7.2 that is three disjoint
     id spaces and every cross-mode number is a fiction.
     """
-    from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
+    from segx.aggregation.mode_audit import cross_mode_combination_counts
     from segx.routing.trajectories import Trajectory
     from segx.validation.synthetic_city import SIDEWALK_EDGE
 
@@ -523,10 +520,9 @@ def test_every_mode_pair_meets_once_the_corridor_is_resolved():
     assert all(pairs[key]["n_shared"] > 0 for key in ("drive|walk", "drive|transit", "transit|walk"))
 
 
-def test_the_corridor_moves_the_drivers_number_off_exposure():
-    """What the fix is *for*. The driver's ``cross_mode_exposure`` must stop being
-    identical to ``exposure`` — in Philadelphia it moved 1.20 -> 1.21, which was
-    the engine failing to see pedestrians, not a fact about the city."""
+def test_a_driver_meets_the_pedestrian_on_the_sidewalk_beside_the_road():
+    """What the corridor is *for*: without it the driver's number is the engine
+    failing to see pedestrians, not a fact about the city."""
     from segx.routing.trajectories import Trajectory
     from segx.validation.synthetic_city import SIDEWALK_EDGE
 
@@ -540,14 +536,11 @@ def test_the_corridor_moves_the_drivers_number_off_exposure():
     acc = EdgeAccumulator(settings, edge_corridors=space.corridors)
     acc.add(Trajectory("o0", "d0", "drive", "commute", "od", path=[(0, 1, 0)]), driver)
     acc.add(Trajectory("o1", "d1", "walk", "commute", "od", path=[SIDEWALK_EDGE]), pedestrian)
-    frame = acc.to_frame()
+    apart = acc.to_frame()
+    together = common_segments(apart, space.corridors)
 
-    cross = CrossModeExposureMetric().compute(frame, settings)
-    plain = ExposureMetric().compute(frame, settings)
-    merged = cross.merge(plain, on=["mode", "category", "binding", "attribute", "class"])
-    drive_high = merged[(merged["mode"] == "drive") & (merged["class"] == "high")].iloc[0]
-    assert float(drive_high["exposure"]) == pytest.approx(0.0)  # alone, the driver sees one class
-    assert float(drive_high["cross_mode_exposure"]) > 0.0  # with the pedestrian, real diversity
+    assert set(ExposureMetric().compute(pool_modes(apart), settings)["exposure"]) == {0.0}  # two streets, never met
+    assert ExposureMetric().compute(pool_modes(together), settings)["exposure"].tolist() == pytest.approx([1.0, 1.0])
 
 
 def test_leg_modes_split_a_transit_trip_without_breaking_conservation():

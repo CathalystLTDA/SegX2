@@ -30,7 +30,9 @@ def test_load_od_pairs_csv_with_lon_lat_defaults(tmp_path) -> None:
     loaded = load_od_pairs(f, Settings(), working_crs="EPSG:32722")
     g = loaded.gdf
     assert list(g["origin_id"]) == ["a", "b"]
-    assert list(g["category"]) == ["commute", "school"]
+    # purposes are pooled by default; each row keeps its own in `trip_purpose`
+    assert list(g["category"]) == ["all", "all"]
+    assert list(g["trip_purpose"]) == ["commute", "school"]
     # default mode_for: commute -> car, school -> walk
     assert list(g["mode"]) == ["car", "walk"]
     assert list(g["weight"]) == [2.0, 1.5]
@@ -59,7 +61,7 @@ def test_load_od_pairs_csv_missing_columns_use_defaults(tmp_path) -> None:
     # origin_id auto-generated row index → "0"
     assert list(g["origin_id"]) == ["0"]
     # category falls back to default_category = "commute"
-    assert list(g["category"]) == ["commute"]
+    assert list(g["trip_purpose"]) == ["commute"]
     # mode follows default_mode_by_category for "commute" → "car"
     assert list(g["mode"]) == ["car"]
     # weight falls back to default_weight = 1.0
@@ -146,7 +148,7 @@ def test_load_od_pairs_custom_column_mapping(tmp_path) -> None:
     s = Settings(od_columns=mapping)
     loaded = load_od_pairs(f, s, working_crs="EPSG:32722")
     assert list(loaded.gdf["origin_id"]) == ["A1"]
-    assert list(loaded.gdf["category"]) == ["trabalho"]
+    assert list(loaded.gdf["trip_purpose"]) == ["trabalho"]
     assert list(loaded.gdf["mode"]) == ["car"]
     assert list(loaded.gdf["weight"]) == [3.5]
 

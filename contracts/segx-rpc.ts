@@ -201,6 +201,7 @@ export interface ODColumns {
   category: string | null;
   mode: string | null;
   weight: string | null;
+  split_by_category: boolean;
   dest_id_precision_m: number;
   default_category: string;
   default_mode_by_category: Record<string, string>;
@@ -223,6 +224,7 @@ export interface DescribeResult {
   pipeline_stages: string[];
   metrics: MetricInfo[];
   network: NetworkInfo;
+  travel_modes: TravelModesInfo;
   poi_presets: Record<string, PoiPreset>;
   demographics_default: DemographicsDefault;
   input_presets: Record<string, InputPreset>;
@@ -295,6 +297,36 @@ export interface StudyAreaStamp {
   n_segments_unknown_geometry: number;
   mass_inside: number;
   mass_outside: number;
+}
+
+/** How the travel modes can be combined: ``metrics.cross_mode`` and ``metrics.separate_modes``. */
+export interface TravelModesInfo {
+  modes: string[];
+  default_factor: number;
+  factor_metrics: string[];
+}
+
+/** ``provenance.mode_pool``: which travel modes each pooled partition holds, and which are also apart. */
+export interface ModePoolStamp {
+  modes_pooled: Record<string, string[]>;
+  separate_modes: string[];
+  separate_modes_absent: string[];
+}
+
+/** ``provenance.cross_mode_weights``: how much another travel mode counted, and where. */
+export interface CrossModeWeightsStamp {
+  applies_to: string[];
+  factor: number;
+  overrides: Record<string, number>;
+  per_street_metrics_weight: number;
+}
+
+/** ``provenance.od_purposes``: whether the OD trip purposes were pooled into one category. */
+export interface ODPurposesStamp {
+  pooled: boolean;
+  source: string;
+  n_purposes: number;
+  n_flows_by_purpose: Record<string, number>;
 }
 
 /** ``provenance.od_scope``: which OD flows ``od_columns.scope`` kept (Task E2). */

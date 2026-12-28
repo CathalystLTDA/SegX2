@@ -25,8 +25,8 @@ Reference:
 - [metric-formulas.md](metric-formulas.md) — the exact formula, edge-case convention and
   implementing code of every per-segment and per-group metric, with a worked example.
 
-Public transport (P7), the service window and cross-mode exposure (P7.1) and the shared
+Public transport (P7), the service window, the travel modes counted together (P7.1) and the shared
 street space across modes (P7.2) have no standalone report yet; their behaviour is
 documented in the code (`segx/network/transit.py`, `segx/network/street_space.py`,
-`segx/metrics/cross_mode_exposure.py`) and summarised in
-[metric-formulas.md](metric-formulas.md) §5b.
+`segx/aggregation/mode_pool.py`, `segx/aggregation/mode_audit.py`) and summarised in
+[metric-formulas.md](metric-formulas.md) §0 and §5.
