@@ -1000,19 +1000,6 @@ def render_figures(
                         vmax=1.0,
                     ),
                 )
-            if "intergroup_contact" in metrics:
-                add(
-                    "segments",
-                    f"{part}/intergroup_contact_{a}.png",
-                    scalar(
-                        "intergroup_contact",
-                        "intergroup_contact",
-                        "viridis",
-                        "intergroup contact  1 − Σ pᵢ²  (Gini–Simpson)",
-                        f"SegX — intergroup contact probability per segment ({where}, {attr.name})",
-                        vmax=1.0,
-                    ),
-                )
             if "exclusive_spaces" in metrics:
                 add(
                     "segments",

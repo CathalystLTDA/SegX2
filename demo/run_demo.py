@@ -1715,7 +1715,6 @@ def _print_p5_summary(aggregation, settings: Settings, *, binding: str = "od") -
 
     rows = [
         ("mobility segregation (1 - h)    ", "mobility_segregation", "mobility_segregation"),
-        ("intergroup contact (1 - Sum pi^2)", "intergroup_contact", "intergroup_contact"),
     ]
     for label, name, col in rows:
         df = _filtered(s.get(name))
@@ -1734,6 +1733,14 @@ def _print_p5_summary(aggregation, settings: Settings, *, binding: str = "od") -
                 for _, row in exposure[exposure["mode"] == mode].iterrows()
             )
             print(f"    {str(mode):10s} {parts}")
+
+    # intergroup contact — who each group moves among (a row adds up to 1)
+    contact = _filtered(aggregation.metrics.get("intergroup_contact"))
+    if contact is not None:
+        print("  intergroup contact (row meets column):")
+        for (mode, label), sub in contact.groupby(["mode", "class"], sort=False):
+            parts = "  ".join(f"{r['other_class']}={float(r['intergroup_contact']):.2f}" for _, r in sub.iterrows())
+            print(f"    {str(mode):10s} {label:<5} -> {parts}")
 
     # segregated — count of exclusive segments per dominant group, per mode
     seg = _filtered(s.get("exclusive_spaces"))
@@ -2478,22 +2485,6 @@ def main() -> None:
             title=(
                 "SegX — mobility segregation per segment (od, income)\n"
                 "P5: social homogeneity along trajectories (1 − entropia norm.)"
-            ),
-        )
-    if on("intergroup_contact"):
-        _plot_segment_scalar(
-            state,
-            aggregation,
-            settings,
-            "intergroup_contact",
-            "intergroup_contact",
-            out["segments"] / "intergroup_contact.png",
-            cmap_name="viridis",
-            vmax=1.0,
-            label="intergroup contact  1 − Σ pᵢ²  (Gini–Simpson)",
-            title=(
-                "SegX — intergroup contact probability per segment (od, income)\n"
-                "P5: chance two people on the segment differ in group"
             ),
         )
     if on("exclusive_spaces"):

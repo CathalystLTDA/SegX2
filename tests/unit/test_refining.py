@@ -1,4 +1,4 @@
-"""Social diversity (H), mobility segregation (1 − h) and intergroup contact as
+"""Social diversity (H), mobility segregation (1 − h) as
 registered metrics over the P4 edge table. Hand-computed ground truth."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from segx.config import DemographicAttribute, DemographicSchema, Settings
-from segx.metrics.entropy import gini_simpson, normalized_entropy
+from segx.metrics.entropy import normalized_entropy
 from segx.metrics.registry import get_metric
 
 
@@ -84,20 +84,9 @@ def test_an_old_metric_name_is_refused_with_the_new_one(old, new):
         settings.metrics.active(available_metrics())
 
 
-def test_intergroup_contact_per_segment_and_summary():
-    metric = get_metric("intergroup_contact")()
-    settings = _settings()
-    out = metric.compute(_TABLE, settings)
-    by_seg = {(r.u, r.v, r.key): r.intergroup_contact for _, r in out.iterrows()}
-    assert by_seg[(0, 1, 0)] == pytest.approx(gini_simpson([3.0, 1.0]))  # 0.375
-    assert by_seg[(1, 2, 0)] == pytest.approx(0.5)
-    summary = metric.summarize(out, settings)
-    assert summary.iloc[0]["intergroup_contact"] == pytest.approx((0.375 + 0.5) / 2)
-
-
 def test_no_mass_segment_is_nan():
     table = _edge_table({(0, 1, 0): {"low": 0.0, "high": 0.0}})
-    for name in ("social_diversity", "mobility_segregation", "intergroup_contact"):
+    for name in ("social_diversity", "mobility_segregation"):
         out = get_metric(name)().compute(table, _settings())
         assert math.isnan(out.iloc[0][name])
 

@@ -148,6 +148,9 @@ def test_workbook_carries_summaries_group_tables_and_audits(written) -> None:
     assert "group_centred_exposure_summary" in sheets
     conservation = dict(zip(sheets["audit_conservation"]["key"], sheets["audit_conservation"]["value"], strict=True))
     assert conservation["balance"] == pytest.approx(0.0)
+    matrix = sheets["intergroup_contact_matrix"]
+    assert matrix[["a", "b"]].sum(axis=1).to_numpy() == pytest.approx(1.0)
+    assert "intergroup_contact_summary" not in sheets  # it would repeat the table
     assert "exclusive_spaces" in sheets and "exclusive_spaces_by_cut" in sheets
     assert conservation["emitted"] == pytest.approx(aggregation.ledger.emitted)
     assert "audit_fragmentation" in sheets and "audit_cross_mode_sets" in sheets

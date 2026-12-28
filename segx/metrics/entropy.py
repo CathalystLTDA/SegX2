@@ -38,11 +38,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from segx.config import Settings
 
 __all__ = [
-    "IntergroupContactMetric",
     "MobilitySegregationMetric",
     "SocialDiversityMetric",
     "VolumeWeightedDiversityMetric",
-    "gini_simpson",
     "normalized_entropy",
     "segment_diversity",
     "shannon_entropy",
@@ -108,29 +106,6 @@ def segment_diversity(counts: Iterable[float], base: float = 2.0) -> float:
         if c > 0.0:
             d -= c * math.log(c / total) / log_b  # log(c/total) ≤ 0 → contribution ≥ 0
     return 0.0 if d < 0.0 else d
-
-
-def gini_simpson(counts: Iterable[float]) -> float:
-    """Gini–Simpson index ``1 − Σ pᵢ²`` of a discrete distribution.
-
-    The **probability that two individuals drawn at random from the segment
-    belong to different classes** — the "probability of intergroup contact".
-    ``counts`` are non-negative masses per class (need not
-    sum to 1). Returns ``nan`` if the total mass is zero (undefined), ``0.0`` if
-    all mass is in one class (contact with a different group is impossible).
-    Distinct from :func:`shannon_entropy`: entropy measures *diversity*, this
-    measures *contact likelihood*.
-    """
-    counts = [float(c) for c in counts]
-    if any(c < 0 for c in counts):
-        raise ValueError("counts must be non-negative")
-    total = math.fsum(counts)
-    if total <= 0.0:
-        return math.nan
-    sum_sq = math.fsum((c / total) ** 2 for c in counts)
-    g = 1.0 - sum_sq
-    # clamp tiny negative dust from floating-point
-    return 0.0 if g < 0.0 else g
 
 
 @register_metric
@@ -233,23 +208,3 @@ class MobilitySegregationMetric(Metric):
             return math.nan if math.isnan(h) else 1.0 - h
 
         return _per_segment(edge_table, _seg, self.name)
-
-
-@register_metric
-class IntergroupContactMetric(Metric):
-    """Probability of intergroup contact ``1 − Σ pᵢ²`` (Gini–Simpson) per segment —
-    the chance two people on the segment belong to different groups. Overall
-    indicator = mean over segments.
-
-    ``NaN`` where the segment carries no mass; ``0.0`` where all mass is one class.
-    """
-
-    name = "intergroup_contact"
-    description = (
-        "Probability that two people drawn at random from a segment belong to different classes "
-        "(Gini–Simpson). 0 = contact between classes is impossible."
-    )
-    formula = "C(s) = 1 − Σᵢ pᵢ²\npᵢ = Pᵢ / Pₜ"
-
-    def compute(self, edge_table, settings: Settings):  # noqa: ARG002
-        return _per_segment(edge_table, gini_simpson, self.name)

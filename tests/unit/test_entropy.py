@@ -6,7 +6,7 @@ import math
 
 import pytest
 
-from segx.metrics.entropy import gini_simpson, normalized_entropy, shannon_entropy
+from segx.metrics.entropy import normalized_entropy, shannon_entropy
 from segx.validation.synthetic_city import EXPECTED_ENTROPIES_BITS
 
 _NAMED_DISTRIBUTIONS: dict[str, list[float]] = {
@@ -61,34 +61,6 @@ def test_normalized_entropy():
     assert normalized_entropy([3.0, 3.0], n_classes=4) == pytest.approx(0.5)
     assert normalized_entropy([1.0], n_classes=1) == 0.0
     assert math.isnan(normalized_entropy([0.0, 0.0], n_classes=3))
-
-
-# --------------------------------------------------------------------------- #
-# gini_simpson — probability of intergroup contact (1 − Σ pᵢ²)                 #
-# --------------------------------------------------------------------------- #
-
-
-def test_gini_simpson_hand_values():
-    assert gini_simpson([4.0, 0.0]) == pytest.approx(0.0)  # one class → no contact possible
-    assert gini_simpson([2.0, 2.0]) == pytest.approx(0.5)  # 1 − (0.25 + 0.25)
-    # {3,1}: 1 − (0.75² + 0.25²) = 1 − 0.625 = 0.375
-    assert gini_simpson([3.0, 1.0]) == pytest.approx(0.375)
-    # uniform over 3 classes: 1 − 3·(1/3)² = 2/3
-    assert gini_simpson([1.0, 1.0, 1.0]) == pytest.approx(2.0 / 3.0)
-
-
-def test_gini_simpson_is_scale_invariant():
-    assert gini_simpson([2.0, 2.0]) == pytest.approx(gini_simpson([9.0, 9.0]))
-
-
-def test_gini_simpson_zero_mass_is_nan_not_zero():
-    assert math.isnan(gini_simpson([0.0, 0.0]))
-    assert math.isnan(gini_simpson([]))
-
-
-def test_gini_simpson_rejects_negative():
-    with pytest.raises(ValueError, match="non-negative"):
-        gini_simpson([1.0, -0.5])
 
 
 def test_mobility_segregation_is_one_minus_normalized_entropy():
