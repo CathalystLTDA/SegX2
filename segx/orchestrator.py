@@ -29,6 +29,7 @@ import numpy as np
 import pandas as pd
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator
+from segx.aggregation.mode_audit import cross_mode_stats, warn_on_empty_joins
 from segx.aggregation.mode_pool import (
     POOLED_MODE,
     common_segments,
@@ -71,8 +72,8 @@ if TYPE_CHECKING:  # pragma: no cover
 # Importing the metrics package registers every metric plugin (invariant #5):
 # the P4 ``diversity`` + refining measures (``experienced_segregation``,
 # ``intergroup_contact``), the P5 measures (``exposure``,
-# ``segregated_trajectories``, ``dominant_trajectories``) and the P7.1
-# ``cross_mode_exposure``. The orchestrator resolves them by name from the
+# ``segregated_trajectories``, ``dominant_trajectories``) and the P7.3
+# ``path_fragmentation``. The orchestrator resolves them by name from the
 # registry — never hardcoding a formula.
 import segx.metrics  # noqa: E402,F401  (import for registration side-effect)
 
@@ -567,7 +568,7 @@ class AggregationResult:
     ``exposure``, ``segregated_trajectories``, ``dominant_trajectories``);
     ``ledger`` is the weight-conservation bookkeeping; ``stats`` summarises counts,
     including ``stats["cross_mode"]`` — the coverage audit that says whether
-    ``cross_mode_exposure`` actually had anything to join (P7.1) — and
+    the travel modes actually met on any street (P7.1) — and
     ``stats["fragmentation"]``, the equivalent for ``path_fragmentation``: how many
     paths were measurable, how many were too small to carry a fractal dimension,
     and under which method and scale ladder (P7.3).
@@ -876,10 +877,9 @@ def _resolve_street_space(state: IngestResult, settings: Settings):
 
 
 def _cross_mode_audit(edge_table: pd.DataFrame, state: IngestResult, street_space=None) -> dict:
-    """Whether the ``cross_mode_exposure`` join found anything to join (P7.1).
+    """Whether the travel modes met on any street, with a warning per pair that never did (P7.1).
 
-    Three parts of one coverage story, computed here rather than inside the metric
-    because :class:`~segx.metrics.base.Metric` returns only a frame:
+    Three parts of one coverage story:
 
     * how many street pools actually carry more than one mode, **and the same
       broken out per mode pair** — the scalar alone is what let the Philadelphia
@@ -892,13 +892,11 @@ def _cross_mode_audit(edge_table: pd.DataFrame, state: IngestResult, street_spac
       surface ride that failed map-matching stays on ``rail_line`` and drops out
       of the street pool too.
 
-    None of these shows up as a zero in the output; they all show up as
-    ``cross_mode_exposure == exposure``, which reads like a finding. Hence the
-    numbers.
+    None of these shows up as a zero in the output; they all show up as streets
+    whose modes do not mix, which reads like a finding. Hence the numbers.
     """
-    from segx.metrics.cross_mode_exposure import cross_mode_stats
-
     audit = cross_mode_stats(edge_table)
+    warn_on_empty_joins(audit)
     unmatched = None
     if "transit" in state.graphs:
         unmatched = state.graphs.get("transit").graph.get("transit", {}).get("n_surface_rides_unmatched")

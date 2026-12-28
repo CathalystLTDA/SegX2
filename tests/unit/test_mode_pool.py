@@ -19,7 +19,7 @@ from segx.config import MetricsConfig
 from segx.io.boundary import LoadedBoundary
 from segx.io.writers import build_provenance
 from segx.metrics.exposure import ExposureMetric
-from segx.metrics.registry import available_metrics, get_metric
+from segx.metrics.registry import available_metrics
 from segx.orchestrator import IngestResult, PopulationResult, RoutingResult, aggregate, write
 from segx.routing.trajectories import Trajectory
 from tests.unit.test_axis_collapse import AXIS, CROSSING, CRS, NORTH, _registry, _settings
@@ -83,17 +83,17 @@ def test_every_mode_lands_on_one_street() -> None:
     assert result.stats["partitions"] == [["all", "all", "od"]]
 
 
-def test_pooled_exposure_equals_cross_mode_exposure_at_factor_1() -> None:
-    """The check the pooling was asked to pass: the presence-weighted mean of the
-    per-observer values at factor 1 is the exposure of the pooled crowd."""
-    _, result = _run(**{"metrics.cross_mode.factor": 1.0})
-    cross = result.metrics["cross_mode_exposure"].set_index(["mode", "class"])["cross_mode_exposure"]
-    presence = result.mode_table.groupby(["mode", "class"])["mass"].sum()
-    weighted = (cross * presence).groupby("class").sum() / presence.groupby("class").sum()
-    pooled = result.metrics["exposure"].set_index("class")["exposure"]
-    assert set(cross.index.get_level_values("mode")) == {"drive", "walk"}
-    for label in ("low", "high"):
-        assert pooled[label] == pytest.approx(weighted[label], abs=1e-12)
+def test_the_factor_changes_exposure_and_nothing_else() -> None:
+    _, one = _run()
+    _, half = _run(**{"metrics.cross_mode.factor": 0.5})
+    for name, frame in one.metrics.items():
+        if name == "exposure":
+            assert not frame.equals(half.metrics[name])
+        else:
+            pd.testing.assert_frame_equal(frame, half.metrics[name], obj=name)
+    # low: walkers only, 4 on the axis among (4, 2) + 0.5 * (0, 4) = (4, 4), 3 on the crossing among (3, 1)
+    low = half.metrics["exposure"].set_index("class")["exposure"]["low"]
+    assert low == pytest.approx((4 * 1.0 + 3 * 0.8112781244591328) / 7)
 
 
 def test_mass_is_conserved() -> None:
@@ -160,7 +160,7 @@ def test_separate_modes_repeat_what_a_run_of_that_mode_alone_gives() -> None:
     _, both = _run(separate=["walk", "drive"])
     for mode, trips in (("walk", TRIPS[1:]), ("drive", TRIPS[:1])):
         _, alone = _run(trips)
-        for name in set(available_metrics()) - {"cross_mode_exposure"}:
+        for name in available_metrics():
             got = both.metrics[name]
             got = got[got["mode"] == mode].drop(columns="mode").reset_index(drop=True)
             want = alone.metrics[name].drop(columns="mode").reset_index(drop=True)
@@ -172,8 +172,7 @@ def test_separate_modes_do_not_change_the_pooled_numbers() -> None:
     _, both = _run(separate=["walk"])
     for name, frame in plain.metrics.items():
         got = both.metrics[name]
-        if name != "cross_mode_exposure":
-            got = got[got["mode"] == "all"].reset_index(drop=True)
+        got = got[got["mode"] == "all"].reset_index(drop=True)
         pd.testing.assert_frame_equal(got, frame, check_dtype=False, obj=name)
 
 
@@ -237,4 +236,3 @@ def test_pool_modes_reads_the_same_as_exposure_on_a_hand_sum() -> None:
     again = pool_modes(result.mode_table)
     pd.testing.assert_frame_equal(ExposureMetric().compute(again, settings), result.metrics["exposure"])
     assert modes_by_partition(result.mode_table) == {("all", "od"): ["drive", "walk"]}
-    assert get_metric("cross_mode_exposure").requires == ("mode_table",)

@@ -701,6 +701,15 @@ def _plot_segregated(canvas, geo, df, attr, out: Path, where: str) -> bool:
 # --------------------------------------------------------------------------- #
 
 
+def _factor_note(settings: Settings) -> str:
+    """A second title line when other travel modes do not count the same in ``exposure``."""
+    weights = settings.metrics.cross_mode
+    if weights.factor == 1.0 and not weights.overrides:
+        return ""
+    pairs = "".join(f", {pair} {value:g}" for pair, value in sorted(weights.overrides.items()))
+    return f"\nother travel modes counted at {weights.factor:g}{pairs}"
+
+
 def _bars(ax, classes, heights, colours, fmt="{:.2f}") -> None:
     ax.bar(classes, heights, color=[colours[c] for c in classes], edgecolor="black")
     for i, h in enumerate(heights):
@@ -784,7 +793,6 @@ _P5_METRICS = (
     "dominant_trajectories",
     "segregated_trajectories",
     "exposure",
-    "cross_mode_exposure",
 )
 
 
@@ -814,7 +822,7 @@ def _write_tables(aggregation, tables: Path) -> list[str]:
     if audit:
         (tables / "cross_mode_audit.json").write_text(json.dumps(audit, indent=2, default=str), encoding="utf-8")
         written.append("cross_mode_audit.json")
-    from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
+    from segx.aggregation.mode_audit import cross_mode_combination_counts
 
     mode_table = getattr(aggregation, "mode_table", None)
     combos = cross_mode_combination_counts(aggregation.edge_table if mode_table is None else mode_table)
@@ -1032,21 +1040,7 @@ def render_figures(
                         at,
                         p,
                         ylabel="mean segment diversity encountered (bits)",
-                        title=f"SegX — social exposure per {at.name} group ({w})",
-                    ),
-                )
-            if "cross_mode_exposure" in metrics:
-                add(
-                    "charts",
-                    f"{part}/cross_mode_exposure_{a}.png",
-                    lambda p, at=attr, b=binding, c=category, w=where: _chart_per_mode(
-                        canvas,
-                        {"cross_mode_exposure": _partition(metrics["cross_mode_exposure"], b, c, at.name)},
-                        at,
-                        p,
-                        ylabel="mean segment diversity encountered (bits)",
-                        title=f"SegX — exposure per travel mode, counting the other modes ({w}, {at.name})\n"
-                        f"other modes counted at factor={settings.metrics.cross_mode.factor:g}",
+                        title=f"SegX — social exposure per {at.name} group ({w}){_factor_note(settings)}",
                     ),
                 )
             if "path_fragmentation" in metrics:

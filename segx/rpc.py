@@ -78,7 +78,14 @@ from typing import Any, TextIO
 # Importing entropy registers the P4 metrics (``diversity`` etc.) so ``describe``
 # reports them as available — same registration side-effect the orchestrator uses.
 import segx.metrics.entropy  # noqa: E402,F401
-from segx.config import DEFAULT_POI_PRESETS, DemographicSchema, NetworkExtentConfig, ODColumnMapping, Settings
+from segx.config import (
+    DEFAULT_POI_PRESETS,
+    CrossModeConfig,
+    DemographicSchema,
+    NetworkExtentConfig,
+    ODColumnMapping,
+    Settings,
+)
 from segx.data.mode_shares import load_table as load_mode_share_table
 from segx.data.mode_shares import preview_mode_share
 from segx.errors import OperationCancelled, SegXError
@@ -87,6 +94,7 @@ from segx.io.inspect import inspect_layer, layer_preview, od_modes
 from segx.io.writers import build_provenance
 from segx.metrics.registry import available_metrics, get_metric
 from segx.network.builder import osm_snapshot_date
+from segx.network.registry import KNOWN_MODES
 from segx.orchestrator import PIPELINE_STAGES, RunResult, run_pipeline
 from segx.progress import ProgressEvent
 
@@ -324,6 +332,11 @@ def _describe() -> dict[str, Any]:
                 "default_buffer_m": NetworkExtentConfig().buffer_m,
                 "od_scopes": ["auto", "all", "study", "touches_study", "network"],
             },
+        },
+        "travel_modes": {
+            "modes": sorted(KNOWN_MODES),
+            "default_factor": CrossModeConfig().factor,
+            "factor_metrics": ["exposure"],
         },
         "poi_presets": {name: {"tags": tags} for name, tags in DEFAULT_POI_PRESETS.items()},
         "demographics_default": {

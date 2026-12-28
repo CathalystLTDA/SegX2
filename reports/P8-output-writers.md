@@ -79,7 +79,7 @@ In experienced segregation, for example, `0` means "perfect mixing", not "no dat
 
 ### 3.3 Measures that are not per segment
 
-Social exposure, cross-mode exposure and fragmentation are **one value per group**, not per
+Social exposure and fragmentation are **one value per group**, not per
 segment. They therefore are not map columns: they are in the spreadsheet (§4).
 
 ---
@@ -91,7 +91,7 @@ segment. They therefore are not map columns: they are in the spreadsheet (§4).
 | `metadata` | the provenance (§5) |
 | `columns` | the GeoPackage column dictionary |
 | `diversity`, `experienced_segregation`, `intergroup_contact`, `dominant_trajectories`, `segregated_trajectories` | each per-segment metric's network indicator, per mode |
-| `exposure`, `cross_mode_exposure`, `path_fragmentation` | the per-group table, and next to it (`*_summary`) the summary |
+| `exposure`, `path_fragmentation` | the per-group table, and next to it (`*_summary`) the summary |
 | `od_spread_summary`, `od_spread_overlap` | destinations per class and overlap between classes (see [P7.5-od-destination-spread.md](P7.5-od-destination-spread.md)) |
 | `audit_conservation` | people emitted = deposited + unrouted; the balance must be 0 |
 | `audit_counts`, `audit_partitions` | how many segments and trajectories, in which combinations |
@@ -101,7 +101,7 @@ segment. They therefore are not map columns: they are in the spreadsheet (§4).
 | `audit_output` | rows per layer and segments written without geometry |
 
 The audits exist because failures in this kind of analysis **do not show up as errors**. They
-show up as a plausible-looking number: a cross-mode exposure equal to plain exposure, or an
+show up as a plausible-looking number: travel modes that never mix on any street, or an
 empty fragmentation. The sheets say whether the number was actually measured.
 
 A metric turned off in the configuration **produces no column and no sheet**, and the `metadata`

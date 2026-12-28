@@ -331,8 +331,8 @@ def test_aggregate_expands_transit_rides_and_labels_layers() -> None:
 
 
 def test_aggregate_reports_the_cross_mode_coverage_audit() -> None:
-    """P7.1: whether `cross_mode_exposure` had anything to join is not visible
-    in its own output (an empty join looks like `== exposure`), so the numbers ride
+    """P7.1: whether the travel modes had a street in common is not visible in the
+    metrics (an empty join looks like streets that do not mix), so the numbers ride
     in `stats`. `n_surface_rides_unmatched` comes from the transit graph itself."""
     state, settings, graph = _transit_state_and_settings()
     result = aggregate(state, _transit_population(), _transit_routing(graph, settings), settings)
@@ -376,11 +376,11 @@ def test_a_disabled_metric_is_not_computed_and_its_supporting_work_is_skipped() 
     state, settings, graph = _transit_state_and_settings()
     on = aggregate(state, _transit_population(), _transit_routing(graph, settings), settings)
 
-    off_settings = settings._with_overrides({"metrics.disabled": ["path_fragmentation", "cross_mode_exposure"]})
+    off_settings = settings._with_overrides({"metrics.disabled": ["path_fragmentation", "diversity"]})
     off = aggregate(state, _transit_population(), _transit_routing(graph, off_settings), off_settings)
 
     assert "path_fragmentation" in on.metrics and on.path_table is not None
-    assert set(on.metrics) - set(off.metrics) == {"path_fragmentation", "cross_mode_exposure"}
+    assert set(on.metrics) - set(off.metrics) == {"path_fragmentation", "diversity"}
     assert off.path_table is None
     assert off.stats["fragmentation"] is None
     assert off.stats["metrics_enabled"] == sorted(off.metrics)

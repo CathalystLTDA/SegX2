@@ -156,6 +156,14 @@ class NetworkInfo(TypedDict):
     extent: NetworkExtentOptions
 
 
+class TravelModesInfo(TypedDict):
+    """How the travel modes can be combined: ``metrics.cross_mode`` and ``metrics.separate_modes``."""
+
+    modes: list[str]
+    default_factor: float  # metrics.cross_mode.factor; acts on `factor_metrics` only
+    factor_metrics: list[str]
+
+
 class PoiPreset(TypedDict):
     """One POI category: an OSMnx/QuackOSM-style tag filter."""
 
@@ -288,6 +296,7 @@ class DescribeResult(TypedDict):
     pipeline_stages: list[str]
     metrics: list[MetricInfo]
     network: NetworkInfo
+    travel_modes: TravelModesInfo
     poi_presets: dict[str, PoiPreset]
     demographics_default: DemographicsDefault
     input_presets: dict[str, InputPreset]  # "ibge", "lodes"
@@ -400,6 +409,15 @@ class ModePoolStamp(TypedDict):
     modes_pooled: dict[str, list[str]]  # "od/all" -> ["drive", "walk"]
     separate_modes: list[str]  # written with rows and layers of their own
     separate_modes_absent: list[str]  # asked for, but no partition mixes them with another mode
+
+
+class CrossModeWeightsStamp(TypedDict):
+    """``provenance.cross_mode_weights``: how much another travel mode counted, and where."""
+
+    applies_to: list[str]  # the metrics the factor changes
+    factor: float
+    overrides: dict[str, float]  # "drive|walk" -> factor, the two modes sorted
+    per_street_metrics_weight: float  # always 1
 
 
 class ODPurposesStamp(TypedDict):
@@ -628,7 +646,9 @@ EXPORTED_TYPES: tuple[type, ...] = (
     SnappingAudit,
     NetworkExtentStamp,
     StudyAreaStamp,
+    TravelModesInfo,
     ModePoolStamp,
+    CrossModeWeightsStamp,
     ODPurposesStamp,
     ODScopeStamp,
     Conservation,

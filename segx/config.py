@@ -435,7 +435,7 @@ class StreetSpaceConfig(BaseModel):
 
     So the join cannot be an id remap. Instead every edge of every mode graph is
     matched **geometrically** to a corridor — the roadway block it belongs to —
-    and ``cross_mode_exposure`` pools over that corridor instead of over
+    and the modes are pooled over that corridor instead of over
     ``(u, v, key)``. The same measurement says this works: a footway sits a
     median of 4.3 m from its roadway centreline, 91 % within 15 m.
 
@@ -822,13 +822,14 @@ class RoutingConfig(BaseModel):
 # --------------------------------------------------------------------------- #
 
 
-class CrossModeExposureConfig(BaseModel):
+class CrossModeConfig(BaseModel):
     """How much co-presence counts *between* travel modes (P7.1).
 
     A pedestrian and a bus passenger on the same street are co-present — less
-    than two pedestrians are, and ``factor`` is that discount. It is a parameter
-    of the ``cross_mode_exposure`` metric only: it changes no graph, no route and
-    no cache key, and the P5 ``exposure`` metric stays untouched and comparable.
+    than two pedestrians are, if one wants to say so: ``factor`` is that discount.
+    It is a parameter of the ``exposure`` metric only: it changes no graph, no route
+    and no cache key, and the per-street metrics always count every mode at 1 (a
+    street has no observer to discount for). See :mod:`segx.metrics.exposure`.
 
     **What ``transit`` means here (P7.2):** *inside the vehicle*. A public-transport
     trip's walking legs (origin → stop, stop → destination) are labelled ``walk``
@@ -836,8 +837,8 @@ class CrossModeExposureConfig(BaseModel):
     ``factor("walk", "transit")`` is genuinely "pedestrian × bus passenger" and no
     longer "pedestrian × (bus passenger + the same passenger walking to the stop)".
 
-    * ``factor`` — the default cross-mode weight (``0.5``). ``0`` reproduces
-      ``exposure`` exactly; ``1`` pools every mode as if they were one crowd.
+    * ``factor`` — the weight between different modes. ``1`` (default) counts every
+      mode the same, as one crowd; ``0`` means the modes never meet.
     * ``overrides`` — per mode-pair exceptions, keyed ``"mode_a|mode_b"``. The key
       is **symmetric**: it is stored sorted, so ``"transit|walk"`` and
       ``"walk|transit"`` are one entry (a *directional* factor is a possible
@@ -850,10 +851,10 @@ class CrossModeExposureConfig(BaseModel):
     """
 
     factor: float = Field(
-        default=0.5,
+        default=1.0,
         description=(
-            "Weight applied to another mode's mass when measuring a mode's experienced exposure. "
-            "0 = modes never meet (identical to `exposure`); 1 = full pooling."
+            "Weight of the people travelling by another mode on the same street, in `exposure` only. "
+            "1 = every mode counts the same; 0 = the modes never meet."
         ),
     )
     overrides: dict[str, float] = Field(
@@ -866,7 +867,7 @@ class CrossModeExposureConfig(BaseModel):
     )
 
     @model_validator(mode="after")
-    def _check(self) -> CrossModeExposureConfig:
+    def _check(self) -> CrossModeConfig:
         # Imported here so `config` keeps no import-time dependency on the network
         # package; `registry` is the one place travel-mode names are enumerated.
         from segx.network.registry import KNOWN_MODES
@@ -1036,6 +1037,13 @@ class FragmentationConfig(BaseModel):
         return self
 
 
+#: Metrics that no longer exist, and what replaced them — for the error message.
+_REMOVED_METRICS: dict[str, str] = {
+    "cross_mode_exposure": "merged into `exposure`, which now weighs the other travel modes by "
+    "metrics.cross_mode.factor (1 by default; 0.5 was the old default).",
+}
+
+
 class MetricsConfig(BaseModel):
     """Which segment metrics run and their tunables (invariant #5: metrics are
     plugins; nothing is hard-coded).
@@ -1055,7 +1063,7 @@ class MetricsConfig(BaseModel):
     partition overall).
     ``separate_modes`` adds a version per travel mode next to the pooled one
     (:mod:`segx.aggregation.mode_pool`).
-    ``cross_mode`` tunes the ``cross_mode_exposure`` metric (P7.1);
+    ``cross_mode`` weighs the travel modes against each other in ``exposure``;
     ``fragmentation`` the ``path_fragmentation`` metric (P7.3).
     """
 
@@ -1063,7 +1071,7 @@ class MetricsConfig(BaseModel):
     disabled: list[str] = Field(
         default_factory=list,
         description="Metrics to switch off, by registry name. Applied after `enabled`.",
-        examples=[["path_fragmentation"], ["path_fragmentation", "cross_mode_exposure"]],
+        examples=[["path_fragmentation"], ["path_fragmentation", "diversity"]],
     )
     exclusive_lq_threshold: float = 2.0
     separate_modes: list[Literal["walk", "drive", "transit"]] = Field(
@@ -1073,7 +1081,7 @@ class MetricsConfig(BaseModel):
         "counting only its own travellers. `walk` includes the walking legs of transit trips.",
         examples=[["walk"], ["walk", "drive", "transit"]],
     )
-    cross_mode: CrossModeExposureConfig = Field(default_factory=CrossModeExposureConfig)
+    cross_mode: CrossModeConfig = Field(default_factory=CrossModeConfig)
     fragmentation: FragmentationConfig = Field(default_factory=FragmentationConfig)
 
     @field_validator("separate_modes")
@@ -1091,8 +1099,9 @@ class MetricsConfig(BaseModel):
         """
         unknown = sorted({*(self.enabled or []), *self.disabled} - set(available))
         if unknown:
+            hint = "".join(f" {name}: {_REMOVED_METRICS[name]}" for name in unknown if name in _REMOVED_METRICS)
             raise ConfigValueError(
-                f"unknown metric name(s) in metrics.enabled/disabled: {unknown}; available: {sorted(available)}",
+                f"unknown metric name(s) in metrics.enabled/disabled: {unknown}; available: {sorted(available)}.{hint}",
                 details={"unknown": unknown, "available": sorted(available)},
             )
         names = list(self.enabled) if self.enabled is not None else list(available)
@@ -1242,7 +1251,7 @@ __all__ = [
     "AttributeKind",
     "CRSConfig",
     "CatchmentBindingConfig",
-    "CrossModeExposureConfig",
+    "CrossModeConfig",
     "DEFAULT_POI_PRESETS",
     "DemographicAttribute",
     "DemographicSchema",

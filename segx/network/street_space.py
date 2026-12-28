@@ -4,7 +4,7 @@ the same physical stretch of street. P7.2.
 Why this exists
 ---------------
 
-``cross_mode_exposure`` (P7.1) can only mix two modes where they deposit on the
+Pooling the travel modes (P7.1) can only mix two of them where they deposit on the
 *same* segment id. In a real city they never do, for two independent reasons:
 
 1. ``walk`` and ``drive`` are separate OSM extracts, simplified independently, so
@@ -448,7 +448,7 @@ def _corridor_stats(
     Built from *graph membership*, not from deposited mass: it answers "could
     these two modes ever meet here", which is the question the id seam broke. The
     mass-side question is answered by
-    :func:`segx.metrics.cross_mode_exposure.cross_mode_combination_counts`.
+    :func:`segx.aggregation.mode_audit.cross_mode_combination_counts`.
     """
     per_corridor: dict[str, set[str]] = {}
     for mode in graphs.modes():

@@ -21,9 +21,9 @@ is). The provenance is also written as each layer's GDAL metadata, which is what
 QGIS shows under *Layer Properties → Metadata*.
 
 **``metrics.xlsx``**: the network-wide summary of every enabled metric, the
-per-group tables (``exposure``, ``cross_mode_exposure``, ``path_fragmentation``,
-…), the P7.5 ``od_spread`` summaries, and the audits — conservation ledger,
-reachability and snapping, the cross-mode join (with the per-mode-set breakdown),
+per-group tables (``exposure``, ``path_fragmentation``, …), the P7.5 ``od_spread``
+summaries, and the audits — conservation ledger, reachability and snapping, the
+cross-mode join (with the per-mode-set breakdown),
 fragmentation coverage, and what the writer itself could not place. The
 per-origin ``od_spread`` tables can exceed a sheet's row limit at city scale, so
 they go to CSV beside the workbook.
@@ -195,6 +195,16 @@ def build_provenance(
         "network_extent": stats.get("network_extent"),
         # Which rows are every mode together and which are one mode alone.
         "mode_pool": stats.get("mode_pool"),
+        # The factor acts on `exposure` alone; saying so keeps a 0.8 from being
+        # read into the maps, which count every mode at 1.
+        "cross_mode_weights": {
+            "applies_to": ["exposure"],
+            "factor": settings.metrics.cross_mode.factor,
+            "overrides": dict(settings.metrics.cross_mode.overrides),
+            "per_street_metrics_weight": 1.0,
+        }
+        if "exposure" in stats.get("metrics_enabled", [])
+        else None,
         # Pooled and per-purpose runs differ in every number but look alike.
         "od_purposes": stats.get("od_purposes"),
         "od_scope": stats.get("od_scope"),
@@ -458,7 +468,7 @@ def workbook_sheets(
     """The workbook as ``(sheet, frame)`` pairs, in order (names not yet truncated)."""
     import pandas as pd
 
-    from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
+    from segx.aggregation.mode_audit import cross_mode_combination_counts
 
     # Which modes share a street is only visible before they are pooled.
     mode_table = getattr(aggregation, "mode_table", None)

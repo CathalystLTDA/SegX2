@@ -45,8 +45,7 @@ default_category = "commute"
 # synthesises one with --mode-split (default car/bus/subway/walk); the labels are
 # survey labels and `segx.orchestrator._OD_MODE_ALIAS` translates them to graph
 # names (car -> drive, bus/subway/metro/pt -> transit). Without a mode column the
-# whole file falls back to this line, every flow routes on `drive`, and
-# `cross_mode_exposure` degenerates to a copy of `exposure`.
+# whole file falls back to this line and every flow routes on `drive`.
 [od_columns.default_mode_by_category]
 commute = "car"                  # commutes route on the drive graph; access bindings stay walk
 
@@ -91,7 +90,7 @@ access_mode = "walk"             # nearest / catchment bindings are pedestrian a
 
 # --- Segregation metrics ------------------------------------------------------
 # Every registered metric runs unless switched off here, by registry name:
-# cross_mode_exposure, diversity, dominant_trajectories, experienced_segregation,
+# diversity, dominant_trajectories, experienced_segregation,
 # exposure, intergroup_contact, path_fragmentation, segregated_trajectories.
 # `disabled` is applied after `enabled` (None = all). Turning `path_fragmentation`
 # off also skips the per-path rasterisation, the costly part of aggregation.
@@ -99,13 +98,11 @@ access_mode = "walk"             # nearest / catchment bindings are pedestrian a
 # [metrics]
 # disabled = ["path_fragmentation"]
 # separate_modes = ["walk"]
-# `cross_mode.factor` is how much another mode's mass counts when measuring a
-# mode's experienced exposure. 0 reproduces `exposure` exactly; 1 pools every mode
-# as one crowd. Only the *cross* term is filtered to street segments, so rail
-# stays uncontaminated. Non-trivial only for the `od` binding with a mode-mixed
-# OD file — the access bindings all use a single `routing.access_mode`.
+# `cross_mode.factor` is how much the people travelling by another mode count in
+# `exposure`, and only there: 1 (default) = the same as one's own mode, 0 = the
+# modes never meet. The per-street metrics always count every mode the same.
 [metrics.cross_mode]
-factor = 0.5
+factor = 1.0
 # overrides = { "transit|walk" = 0.7 }   # per mode-pair exception, symmetric
 
 # --- POI access bindings ------------------------------------------------------
