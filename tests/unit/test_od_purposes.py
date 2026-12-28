@@ -146,7 +146,7 @@ def _od_rows(frame):
 
 def test_pooled_purposes_share_one_partition_and_mix_the_street(runs):
     pooled, apart = runs["pooled"][1].aggregation, runs["apart"][1].aggregation
-    assert [p for p in pooled.stats["partitions"] if p[2] == "od"] == [["walk", "all", "od"]]
+    assert [p for p in pooled.stats["partitions"] if p[2] == "od"] == [["all", "all", "od"]]
     assert sorted(p[1] for p in apart.stats["partitions"] if p[2] == "od") == ["study", "work"]
 
     # apart: two homogeneous streets; pooled: one evenly mixed street

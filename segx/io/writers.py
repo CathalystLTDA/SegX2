@@ -4,8 +4,10 @@ Turns an :class:`~segx.orchestrator.AggregationResult` into the two files the
 contract names (clause 2.5) — the GeoPackage QGIS opens, and the workbook the
 analyst reads — and stamps both with the run's provenance.
 
-**``segments.gpkg``** has one line layer per ``(mode, layer)``: ``walk_street``,
-``drive_street``, ``transit_street``, ``transit_rail_line``. The split on the P7
+**``segments.gpkg``** has one line layer per ``(mode, layer)``: ``all_street`` and
+``all_rail_line`` hold every travel mode pooled; ``walk_street``, ``drive_street``,
+``transit_street``, … appear only for the modes in ``metrics.separate_modes`` and
+count that mode's travellers alone. The split on the P7
 ``layer`` column is the point: a metro segment is a layer of its own and is never
 drawn on top of the avenue it runs under. A row is one segment of one
 ``(category, binding)`` partition, *wide*: the class masses (``{attribute}_{class}``),
@@ -191,6 +193,8 @@ def build_provenance(
         "street_space_params": street_space.get("params") if street_space else None,
         "axis_collapse": stats.get("axis_collapse"),
         "network_extent": stats.get("network_extent"),
+        # Which rows are every mode together and which are one mode alone.
+        "mode_pool": stats.get("mode_pool"),
         # Pooled and per-purpose runs differ in every number but look alike.
         "od_purposes": stats.get("od_purposes"),
         "od_scope": stats.get("od_scope"),
@@ -456,6 +460,11 @@ def workbook_sheets(
 
     from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
 
+    # Which modes share a street is only visible before they are pooled.
+    mode_table = getattr(aggregation, "mode_table", None)
+    if mode_table is None:
+        mode_table = aggregation.edge_table
+
     sheets: list[tuple[str, pd.DataFrame]] = [("metadata", _key_value_frame(provenance)), ("columns", columns)]
 
     for metric, frame in aggregation.metrics.items():
@@ -495,6 +504,8 @@ def workbook_sheets(
         if k in stats
     }
     sheets.append(("audit_counts", _flat_frame(counts)))
+    if stats.get("mode_pool") is not None:
+        sheets.append(("audit_mode_pool", _flat_frame(stats["mode_pool"])))
     sheets.append(
         ("audit_partitions", pd.DataFrame(stats.get("partitions", []), columns=["mode", "category", "binding"]))
     )
@@ -502,7 +513,7 @@ def workbook_sheets(
         sheets.append(("audit_reachability", _flat_frame(routing_stats)))
     if stats.get("cross_mode") is not None:
         sheets.append(("audit_cross_mode", _flat_frame(stats["cross_mode"])))
-        sheets.append(("audit_cross_mode_sets", cross_mode_combination_counts(aggregation.edge_table)))
+        sheets.append(("audit_cross_mode_sets", cross_mode_combination_counts(mode_table)))
     if stats.get("fragmentation") is not None:
         sheets.append(("audit_fragmentation", _flat_frame(stats["fragmentation"])))
     if od_spread is not None:

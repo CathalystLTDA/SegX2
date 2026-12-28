@@ -37,7 +37,7 @@ def _graph() -> nx.MultiDiGraph:
     return g
 
 
-def _run(tmp_path, report_outside: str | None):
+def _run(tmp_path, report_outside: str | None, *, modes: tuple[str, ...] | None = None):
     """One OD flow from node 4 (outside) to node 1 (inside); ``None`` = boundary-only network."""
     extent = (
         NetworkExtentConfig()
@@ -55,7 +55,7 @@ def _run(tmp_path, report_outside: str | None):
     boundary_path, demo, od = tmp_path / "b.gpkg", tmp_path / "demo.gpkg", tmp_path / "od.csv"
     _write_boundary(boundary_path)
     _write_demographics(demo)
-    pd.DataFrame(
+    flows = pd.DataFrame(
         {
             "origin_id": ["s1"],  # joins the demographics polygon: race a=40, b=60
             "dest_id": ["d"],
@@ -64,7 +64,11 @@ def _run(tmp_path, report_outside: str | None):
             "dest_lon": [NODES[1]],
             "dest_lat": [LAT],
         }
-    ).to_csv(od, index=False)
+    )
+    if modes is not None:  # the same flow once per mode, those modes also reported apart
+        flows = pd.concat([flows.assign(mode=mode) for mode in modes])
+        settings = settings._with_overrides({"metrics.separate_modes": list(modes)})
+    flows.to_csv(od, index=False)
 
     bbox = load_boundary(boundary_path, settings).network_bbox_wgs84
     for mode in ("walk", "drive"):
@@ -142,3 +146,17 @@ def test_separate_writes_the_rest_to_segments_region(tmp_path) -> None:
     region = pyogrio.read_dataframe(out / "segments_region.gpkg", layer=run.outputs.region_layers[0])
     assert inside["in_study_area"].all()
     assert not region["in_study_area"].any()
+
+
+def test_pooled_and_separate_modes_are_cut_at_the_same_place(tmp_path) -> None:
+    _, run = _run(tmp_path, "separate", modes=("walk", "drive"))
+    agg = run.aggregation
+    for mode in ("all", "walk", "drive"):
+        inside, outside = (t[t["mode"] == mode] for t in (agg.edge_table, agg.region.edge_table))
+        assert _od_edges(inside) == {(1, 2), (2, 3)}, mode
+        assert _od_edges(outside) == {(3, 4)}, mode
+    assert {"all_street", "walk_street", "drive_street"} == set(run.outputs.region_layers)
+    # the audit counts each street once, however many versions of it are written
+    report = agg.stats["study_area"]
+    assert report["n_segments_outside"] == 1
+    assert report["mass_inside"] + report["mass_outside"] == pytest.approx(agg.stats["edge_mass_total"])

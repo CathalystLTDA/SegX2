@@ -286,10 +286,15 @@ class CrossModeExposureMetric(Metric):
         "E_g(m) = Σₛ P_g(s, m) · H(Pᵉᶠᶠ(s, m)) / Σₛ P_g(s, m)"
     )
 
-    def compute(self, edge_table, settings: Settings):
+    #: Reads the modes apart: the edge table the other metrics get has them pooled.
+    requires = ("mode_table",)
+
+    def compute(self, edge_table, settings: Settings, mode_table=None):
         import numpy as np
         import pandas as pd
 
+        if mode_table is not None:
+            edge_table = mode_table
         columns = [*_PARTITION_KEYS, "class", self.name]
         if edge_table.empty:
             return pd.DataFrame(columns=columns)

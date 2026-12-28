@@ -95,8 +95,10 @@ access_mode = "walk"             # nearest / catchment bindings are pedestrian a
 # exposure, intergroup_contact, path_fragmentation, segregated_trajectories.
 # `disabled` is applied after `enabled` (None = all). Turning `path_fragmentation`
 # off also skips the per-path rasterisation, the costly part of aggregation.
+# Every metric pools the travel modes; `separate_modes` also reports the ones named.
 # [metrics]
 # disabled = ["path_fragmentation"]
+# separate_modes = ["walk"]
 # `cross_mode.factor` is how much another mode's mass counts when measuring a
 # mode's experienced exposure. 0 reproduces `exposure` exactly; 1 pools every mode
 # as one crowd. Only the *cross* term is filtered to street segments, so rail

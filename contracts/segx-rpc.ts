@@ -298,6 +298,13 @@ export interface StudyAreaStamp {
   mass_outside: number;
 }
 
+/** ``provenance.mode_pool``: which travel modes each pooled partition holds, and which are also apart. */
+export interface ModePoolStamp {
+  modes_pooled: Record<string, string[]>;
+  separate_modes: string[];
+  separate_modes_absent: string[];
+}
+
 /** ``provenance.od_purposes``: whether the OD trip purposes were pooled into one category. */
 export interface ODPurposesStamp {
   pooled: boolean;

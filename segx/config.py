@@ -1053,6 +1053,8 @@ class MetricsConfig(BaseModel):
     dominant group counts as *exclusive* in ``segregated_trajectories``
     (``LQ = 2`` → the group is twice as concentrated on the segment as in the
     partition overall).
+    ``separate_modes`` adds a version per travel mode next to the pooled one
+    (:mod:`segx.aggregation.mode_pool`).
     ``cross_mode`` tunes the ``cross_mode_exposure`` metric (P7.1);
     ``fragmentation`` the ``path_fragmentation`` metric (P7.3).
     """
@@ -1064,8 +1066,20 @@ class MetricsConfig(BaseModel):
         examples=[["path_fragmentation"], ["path_fragmentation", "cross_mode_exposure"]],
     )
     exclusive_lq_threshold: float = 2.0
+    separate_modes: list[Literal["walk", "drive", "transit"]] = Field(
+        default_factory=list,
+        description="Travel modes to report on their own as well. Every metric is computed with all modes "
+        "pooled (`mode = 'all'`); each mode named here also gets its own rows, map layer and figures, "
+        "counting only its own travellers. `walk` includes the walking legs of transit trips.",
+        examples=[["walk"], ["walk", "drive", "transit"]],
+    )
     cross_mode: CrossModeExposureConfig = Field(default_factory=CrossModeExposureConfig)
     fragmentation: FragmentationConfig = Field(default_factory=FragmentationConfig)
+
+    @field_validator("separate_modes")
+    @classmethod
+    def _unique_modes(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
 
     def active(self, available: list[str]) -> list[str]:
         """The metric names this run computes, given the registry's *available* names.

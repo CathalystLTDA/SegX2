@@ -26,8 +26,17 @@ from typing import TYPE_CHECKING
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 
 from segx.aggregation.edge_accumulator import EdgeAccumulator
+from segx.aggregation.mode_pool import (
+    POOLED_MODE,
+    common_segments,
+    modes_by_partition,
+    pool_modes,
+    pool_path_modes,
+    separate_mode_rows,
+)
 from segx.aggregation.path_accumulator import PathAccumulator
 from segx.data.mode_shares import ResolvedModeShare, resolve_mode_share
 from segx.errors import ModeNotAvailableError, SegXError
@@ -51,8 +60,6 @@ from segx.routing.poi_catchment import catchment_trajectories
 from segx.validation.invariants import check_weight_conservation
 
 if TYPE_CHECKING:  # pragma: no cover
-    import pandas as pd
-
     from segx.aggregation.edge_accumulator import DemoVector
     from segx.config import Settings
     from segx.figures import RenderedFigures
@@ -550,7 +557,11 @@ class AggregationResult:
     """The P4 output: the per-edge demographic table + per-segment metrics.
 
     ``edge_table`` is the tidy long frame (one row per ``(mode, category, binding,
-    u, v, key, attribute, class)`` with ``mass`` + ``n_paths``); ``metrics`` maps a
+    u, v, key, attribute, class)`` with ``mass`` + ``n_paths``) the metrics read:
+    travel modes pooled as ``mode = "all"``, plus one set of rows per mode in
+    ``metrics.separate_modes``. ``mode_table`` is the same mass with every mode
+    apart, on the segments the modes share — what the cross-mode audit reads
+    (:mod:`segx.aggregation.mode_pool`). ``metrics`` maps a
     metric name to its per-segment frame and ``summaries`` to its network-wide
     indicator (``diversity``, ``experienced_segregation``, ``intergroup_contact``,
     ``exposure``, ``segregated_trajectories``, ``dominant_trajectories``);
@@ -574,10 +585,19 @@ class AggregationResult:
     ledger: WeightLedger
     stats: dict
     path_table: pd.DataFrame | None = None
+    mode_table: pd.DataFrame | None = None
     #: Task E3, ``network.extent.report_outside = "separate"``: the segments
     #: outside the study area, with their own per-segment metrics/summaries.
     #: ``None`` otherwise (boundary-only network, or ``"drop"``).
     region: RegionAggregation | None = None
+
+
+def _reported_table(mode_table: pd.DataFrame, separate_rows: pd.DataFrame) -> pd.DataFrame:
+    """The table the metrics read: the modes pooled, then the ones asked for apart."""
+    pooled = pool_modes(mode_table)
+    if separate_rows.empty:
+        return pooled
+    return pd.concat([pooled, separate_rows], ignore_index=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -598,15 +618,16 @@ def split_by_study_area(
     an edge crossing the city limit is reported whole, with its full mass (not
     cut: mass is per traversal, not per metre). A segment whose line no graph
     knows is kept inside and counted — dropping it would hide mass
-    (invariant #2).
+    (invariant #2). The answer is per segment, never per mode: a street is not
+    inside the city for drivers and outside it for pedestrians.
     """
     import shapely
 
     from segx.io.writers import resolve_geometries
 
-    keys = ["mode", "u", "v", "key"]
+    keys = ["u", "v", "key"]
     unique = edge_table.drop_duplicates(keys)[keys].reset_index(drop=True)
-    geoms, _ = resolve_geometries(unique, geometry_graphs)
+    geoms, _ = resolve_geometries(unique.assign(mode=POOLED_MODE), geometry_graphs)
     known = np.array([g is not None for g in geoms], dtype=bool)
     inside = np.ones(len(unique), dtype=bool)
     if known.any():
@@ -625,6 +646,21 @@ def split_by_study_area(
         "mass_outside": float(outside_table["mass"].sum()) if "mass" in outside_table else 0.0,
     }
     return inside_table, outside_table, report
+
+
+def _mode_pool_stats(partitions: dict[tuple[str, str], list[str]], separate: list[str]) -> dict:
+    """Which modes each pooled partition holds, and which modes were also reported apart.
+
+    A mode asked for in ``metrics.separate_modes`` that no multi-mode partition has
+    is named in ``separate_modes_absent`` rather than silently missing.
+    """
+    multi = [modes for modes in partitions.values() if len(modes) > 1]
+    present = {mode for modes in multi for mode in modes}
+    return {
+        "modes_pooled": {f"{binding}/{category}": modes for (category, binding), modes in partitions.items()},
+        "separate_modes": [mode for mode in separate if mode in present],
+        "separate_modes_absent": [mode for mode in separate if mode not in present],
+    }
 
 
 def _origin_vectors(population: PopulationResult) -> dict[str, DemoVector]:
@@ -931,31 +967,44 @@ def aggregate(
         accumulator.add(trajectory, demo_vector)
         if path_accumulator is not None:
             path_accumulator.add(trajectory, demo_vector)
-    edge_table = accumulator.to_frame()
-    path_table = path_accumulator.to_frame() if path_accumulator is not None else None
+    # The accumulator keeps the modes apart; what is reported pools them, plus the
+    # modes asked for separately, on the segments those were routed on.
+    by_mode = accumulator.to_frame()
+    partitions = modes_by_partition(by_mode)
+    separate = list(settings.metrics.separate_modes)
+    mode_table = common_segments(by_mode, street_space.corridors if street_space is not None else None)
+    separate_rows = separate_mode_rows(by_mode, separate, partitions)
+    path_table = None
+    if path_accumulator is not None:
+        path_table = pool_path_modes(path_accumulator.to_frame(), separate, partitions)
 
     # Task E3: with a network wider than the study boundary, the reported
     # segments (and every per-segment metric and city-wide summary over them)
     # are those touching the study area. Routing and the ledger keep it all.
     boundary = getattr(state, "boundary", None)
     region_table: pd.DataFrame | None = None
+    region_mode_table: pd.DataFrame | None = None
     study_area: dict | None = None
     if boundary is not None and boundary.extended:
         report_outside = settings.network.extent.report_outside
-        if edge_table.empty:
+        if mode_table.empty:
             study_area = {"n_segments_inside": 0, "n_segments_outside": 0, "n_segments_unknown_geometry": 0}
             study_area |= {"mass_inside": 0.0, "mass_outside": 0.0}
         else:
-            edge_table, outside, study_area = split_by_study_area(edge_table, boundary, _geometry_graphs(state))
+            graphs = _geometry_graphs(state)
+            mode_table, outside, study_area = split_by_study_area(mode_table, boundary, graphs)
+            separate_rows, separate_outside, _ = split_by_study_area(separate_rows, boundary, graphs)
             if report_outside == "separate":
-                region_table = outside
+                region_mode_table = outside
+                region_table = _reported_table(outside, separate_outside)
         study_area = {"report_outside": report_outside, **study_area}
+    edge_table = _reported_table(mode_table, separate_rows)
 
     _stage("compute_metrics", ", ".join(metric_names))
     # Frames a metric may declare via `Metric.requires`, beyond the edge table.
     # A metric gets only what it names, so nothing can quietly grow a dependency
     # on an aggregate it never asked for.
-    extra_frames: dict[str, pd.DataFrame | None] = {"path_table": path_table}
+    extra_frames: dict[str, pd.DataFrame | None] = {"path_table": path_table, "mode_table": mode_table}
     metrics: dict[str, pd.DataFrame] = {}
     summaries: dict[str, pd.DataFrame] = {}
     for name in metric_names:
@@ -969,9 +1018,10 @@ def aggregate(
     if region_table is not None:
         region_metrics: dict[str, pd.DataFrame] = {}
         region_summaries: dict[str, pd.DataFrame] = {}
+        region_frames = {**extra_frames, "mode_table": region_mode_table}
         for name in metric_names:
             metric = get_metric(name)()
-            extras = {key: extra_frames[key] for key in metric.requires}
+            extras = {key: region_frames[key] for key in metric.requires}
             per_segment = metric.compute(region_table, settings, **extras)
             region_metrics[name] = per_segment
             region_summaries[name] = metric.summarize(per_segment, settings)
@@ -991,8 +1041,9 @@ def aggregate(
         "n_unresolved": accumulator.n_unresolved,
         "n_segments": n_edges,
         "edge_mass_total": accumulator.edge_mass_total,
-        "partitions": [list(p) for p in accumulator.partitions()],
-        "cross_mode": _cross_mode_audit(edge_table, state, street_space),
+        "partitions": edge_table[["mode", "category", "binding"]].drop_duplicates().to_numpy().tolist(),
+        "mode_pool": _mode_pool_stats(partitions, separate),
+        "cross_mode": _cross_mode_audit(mode_table, state, street_space),
         # P7.3: the same discipline as `cross_mode` — the failure mode of a
         # fragmentation run is not a zero, it is a column of NaN because every
         # path was too small for the scale ladder. These counts say which it was.
@@ -1029,6 +1080,7 @@ def aggregate(
         ledger=ledger,
         stats=stats,
         path_table=path_table,
+        mode_table=mode_table,
         region=region,
     )
 

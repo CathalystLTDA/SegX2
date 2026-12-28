@@ -394,6 +394,14 @@ class ODScopeStamp(TypedDict):
     n_kept_outside_origins_without_demographics: int
 
 
+class ModePoolStamp(TypedDict):
+    """``provenance.mode_pool``: which travel modes each pooled partition holds, and which are also apart."""
+
+    modes_pooled: dict[str, list[str]]  # "od/all" -> ["drive", "walk"]
+    separate_modes: list[str]  # written with rows and layers of their own
+    separate_modes_absent: list[str]  # asked for, but no partition mixes them with another mode
+
+
 class ODPurposesStamp(TypedDict):
     """``provenance.od_purposes``: whether the OD trip purposes were pooled into one category."""
 
@@ -620,6 +628,7 @@ EXPORTED_TYPES: tuple[type, ...] = (
     SnappingAudit,
     NetworkExtentStamp,
     StudyAreaStamp,
+    ModePoolStamp,
     ODPurposesStamp,
     ODScopeStamp,
     Conservation,

@@ -13,7 +13,8 @@ boundary + demographics (+ OD flows)
    → street networks (walk, drive, optional public transport) from OSM, cached
    → origins with a demographic vector per class
    → trajectories: nearest POI · all POIs within a budget · OD pairs
-   → per-segment sums of people per class, per (mode, category, binding)
+   → per-segment sums of people per class, per (mode, category, binding);
+     travel modes then pooled into one crowd per street (`metrics.separate_modes` keeps chosen ones too)
    → segregation metrics
    → segments.gpkg (QGIS) + metrics.xlsx
 ```

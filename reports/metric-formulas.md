@@ -23,6 +23,30 @@ partition `(mode, category, binding)`. The partition is the trajectory's, except
 transport trip (P7.2): its ride legs are deposited under `transit` and its walking legs under
 `walk`, so "bus passenger" does not also count the same person on the sidewalk.
 
+**What the metrics read: the travel modes pooled.** The accumulator keeps the modes apart; the
+table every formula below reads sums them, `mode = "all"`:
+
+$$P_i(s) = \sum_m P_i(s, m)$$
+
+so a street used by drivers and pedestrians is one street. For that, the modes must share a
+segment: with `network.street_space.collapse_to_axis` on (default) they already deposit on the
+street axis; with it off, each mode's edges of a corridor are first replaced by their
+length-weighted mean mass on the corridor's anchor. `rail_line` segments have ids of their own and
+never pool with the street above. Implemented in
+[`segx/aggregation/mode_pool.py`](../segx/aggregation/mode_pool.py).
+
+`metrics.separate_modes` (`["walk"]`, `["walk", "drive", "transit"]`, …) adds rows per chosen mode
+next to the pooled ones, counting only that mode's travellers: `mode = "walk"` is pedestrians with
+pedestrians. Each has its own GeoPackage layer (`all_street`, `walk_street`, …) and figure folder. A
+partition with a single mode gets no separate version, since it would be a copy. The run records what
+was pooled in `mode_pool` (output metadata).
+
+> **How to read a pooled street.** Every person weighs 1 whatever they travel by, so the numbers say
+> who *passes* on the street, not who *meets* there. High-income drivers and low-income bus
+> passengers on one avenue read as mixed. Compare with the separate modes before calling a street
+> integrated. A passenger who walks along a block and then rides down it counts once in each mode
+> there, so twice in the pooled segment.
+
 **What `category` is.** For `nearest` / `catchment` it is the POI category, always kept apart: the
 same residents are routed to every category, so summing them would count each person several times.
 For `od` it would be the trip purpose, but purposes are **pooled** into `category = "all"` by
@@ -77,7 +101,7 @@ The result is a long table (`to_frame()`), one row per
 | `Pₜ` | total segment mass, `Pₜ = Σᵢ Pᵢ` |
 | `pᵢ` | proportion of class *i* on the segment, `pᵢ = Pᵢ / Pₜ` |
 | `n` | number of **possible** classes for the attribute (from the demographic schema, not the observed set) |
-| partition | `(mode, category, binding)` — everything is computed **within** a partition |
+| partition | `(mode, category, binding)` with `mode = "all"` or one separate mode — everything is computed **within** a partition |
 
 **Edge-case convention ("no data never becomes zero"):**
 a segment with `Pₜ = 0` → **`NaN`** (the measure is undefined, it is not zero).
@@ -329,7 +353,9 @@ $$P^{\text{eff}}_i(s, m) \;=\; \sum_{m'} f(m, m')\, P_i(s, m')
 
 Then, exactly as in §5, per group *g*: the mean of `H_cross` over the segments *g* traverses,
 weighted by *g*'s **own** presence `P_g(s, m)`. Output shape and network indicator are
-identical to `exposure`, so the two are read side by side.
+identical to `exposure`. It reads the modes **apart** (`mode_table`), whatever
+`metrics.separate_modes` says; at `factor = 1` the presence-weighted mean of its observer modes
+equals the pooled `exposure`.
 
 **Parameters** (`metrics.cross_mode`): `factor` (default **0.5**) and per-pair `overrides`
 keyed `"mode_a|mode_b"`, stored with the two modes sorted — the factor is **symmetric**.

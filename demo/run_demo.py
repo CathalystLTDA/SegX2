@@ -1788,7 +1788,7 @@ def _print_cross_mode_summary(aggregation, settings: Settings, *, binding: str =
     # are where the id spaces failed to match"; this table can.
     from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
 
-    combos = cross_mode_combination_counts(aggregation.edge_table)
+    combos = cross_mode_combination_counts(aggregation.mode_table)
     if not combos.empty:
         total = int(combos["n_segments"].sum())
         print("\n  segments by exact mode combination (a segment is counted once):")
@@ -1908,7 +1908,7 @@ def _export_p5_tables(aggregation, settings: Settings, tables_dir: Path) -> None
         (tables_dir / "cross_mode_audit.json").write_text(json.dumps(audit, indent=2, default=str), encoding="utf-8")
     from segx.metrics.cross_mode_exposure import cross_mode_combination_counts
 
-    combos = cross_mode_combination_counts(aggregation.edge_table)
+    combos = cross_mode_combination_counts(aggregation.mode_table)
     if not combos.empty:
         combos.to_csv(tables_dir / "cross_mode_segments_by_combination.csv", index=False)
     print(f"P5 tables written to {tables_dir}")

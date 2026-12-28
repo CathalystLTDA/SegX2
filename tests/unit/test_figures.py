@@ -63,23 +63,23 @@ def _settings(tmp_path) -> Settings:
     )
 
 
-@pytest.fixture
-def run(tmp_path):
+def _build_run(settings: Settings, od_modes: tuple[str, str] = ("walk", "walk")):
     """A finished run of the synthetic city: nearest + catchment + two OD commutes."""
-    settings = _settings(tmp_path)
     graph = nx.MultiDiGraph(build_grid_graph())  # OSMnx-shaped: keyed, both directions
     graph.graph["crs"] = SYNTHETIC_CRS
     graphs = GraphRegistry()
-    graphs.register("walk", graph)
-    engine = NetworkXEngine({"walk": graph})
+    by_mode = {mode: graph for mode in sorted({"walk", *od_modes})}
+    for mode in by_mode:
+        graphs.register(mode, graph)
+    engine = NetworkXEngine(by_mode)
 
     origins = [RoutableOrigin(oid, node, 1.0) for oid, node in ORIGIN_NODES.items()]
     pois: dict[str, list[RoutablePOI]] = {}
     for poi_id, (category, node) in POIS.items():
         pois.setdefault(category, []).append(RoutablePOI(poi_id, node))
     pairs = [
-        RoutableODPair("o1", ORIGIN_NODES["o1"], "work_a", 15, "walk", "commute", 12.0),
-        RoutableODPair("o2", ORIGIN_NODES["o2"], "work_b", 0, "walk", "commute", 5.0),
+        RoutableODPair("o1", ORIGIN_NODES["o1"], "work_a", 15, od_modes[0], "commute", 12.0),
+        RoutableODPair("o2", ORIGIN_NODES["o2"], "work_b", 0, od_modes[1], "commute", 5.0),
     ]
     trajectories = [
         *nearest_poi_trajectories(origins, pois, engine, settings, mode="walk"),
@@ -120,6 +120,11 @@ def run(tmp_path):
     return SimpleNamespace(state=state, population=population, routing=routing, aggregation=aggregation), settings
 
 
+@pytest.fixture
+def run(tmp_path):
+    return _build_run(_settings(tmp_path))
+
+
 def test_every_figure_family_is_drawn_into_its_folder(run, tmp_path):
     result, settings = run
     events = []
@@ -145,6 +150,22 @@ def test_every_figure_family_is_drawn_into_its_folder(run, tmp_path):
     # progress: one event per figure, all on the render_figures stage
     assert {e.stage for e in events} == {"render_figures"}
     assert len(events) == sum(len(v) for k, v in figs.files.items() if k != "tables") + 1
+
+
+def test_a_separate_mode_gets_its_own_segment_folder(tmp_path):
+    settings = _settings(tmp_path)._with_overrides({"metrics.separate_modes": ["walk"]})
+    result, settings = _build_run(settings, od_modes=("walk", "drive"))
+    figs = render_figures(result, settings, tmp_path / "out")
+
+    assert figs.failed == []
+    folders = {name.split("/")[0] for name in figs.files["segments"]}
+    # the POI bindings hold one mode only, so a walk version would repeat the pooled one
+    assert {f for f in folders if f.endswith(("-walk", "-drive"))} == {"od-commute-walk"}
+    assert {"od-commute", "nearest-park", "catchment-park"} <= folders
+    assert "od-commute-walk/dominant_income.png" in figs.files["segments"]
+    # per-group charts hold one panel per mode, in the pooled folder
+    assert "od-commute/exposure_by_group_income.png" in figs.files["charts"]
+    assert "od-commute-walk/exposure_by_group_income.png" not in figs.files["charts"]
 
 
 def test_a_broken_figure_is_listed_and_the_rest_still_draw(run, tmp_path, monkeypatch):
