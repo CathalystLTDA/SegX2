@@ -90,12 +90,21 @@ def test_masses_round_trip_against_the_edge_table(written) -> None:
 def test_per_segment_metric_values_round_trip(written) -> None:
     aggregation, outputs = written
     segments = _read_segments(outputs).set_index(list(SEGMENT_KEYS))
-    diversity = aggregation.metrics["diversity"].set_index(list(SEGMENT_KEYS))
-    got = segments.loc[diversity.index, "diversity_race"]
-    assert got.to_numpy() == pytest.approx(diversity["diversity"].to_numpy())
-    # two metrics both name a `dominant_class`; the prefix keeps them apart
-    assert "dominant_trajectories_dominant_class_race" in segments.columns
-    assert "segregated_trajectories_dominant_class_race" in segments.columns
+    diversity = aggregation.metrics["volume_weighted_social_diversity"].set_index(list(SEGMENT_KEYS))
+    got = segments.loc[diversity.index, "volume_weighted_social_diversity_race"]
+    assert got.to_numpy() == pytest.approx(diversity["volume_weighted_social_diversity"].to_numpy())
+    assert "predominant_group_race" in segments.columns
+    # the lengths a metric carries for its summary are the segment's own column, once
+    assert [c for c in segments.columns if "length_m" in c] == ["length_m"]
+    # a metric with a value per class: one column each, and still one row per street
+    intensity = aggregation.metrics["predominance_intensity"]
+    for label in ("a", "b"):
+        expected = intensity[intensity["class"] == label].set_index(list(SEGMENT_KEYS))["predominance_intensity"]
+        assert segments.loc[expected.index, f"predominance_intensity_race_{label}"].to_numpy() == pytest.approx(
+            expected.to_numpy(), nan_ok=True
+        )
+        assert f"exclusive_spaces_exclusive_race_{label}" in segments.columns
+    assert len(segments) == aggregation.stats["n_segments"]
 
 
 def test_provenance_is_in_both_files(written) -> None:
@@ -131,31 +140,39 @@ def test_workbook_carries_summaries_group_tables_and_audits(written) -> None:
     aggregation, outputs = written
     sheets = pd.read_excel(outputs.workbook_path, sheet_name=None)
     # per-segment metrics: the summary only (the segments are in the GeoPackage)
-    assert len(sheets["diversity"]) == len(aggregation.summaries["diversity"])
+    assert len(sheets["volume_weighted_social_diversit"]) == len(
+        aggregation.summaries["volume_weighted_social_diversity"]
+    )
     # per-group metrics: the table, and its summary beside it
-    assert set(sheets["exposure"]["class"]) == {"a", "b"}
-    assert "exposure_summary" in sheets
+    assert set(sheets["group_centred_exposure"]["class"]) == {"a", "b"}
+    assert "group_centred_exposure_summary" in sheets
     conservation = dict(zip(sheets["audit_conservation"]["key"], sheets["audit_conservation"]["value"], strict=True))
     assert conservation["balance"] == pytest.approx(0.0)
+    matrix = sheets["intergroup_contact_matrix"]
+    assert matrix[["a", "b"]].sum(axis=1).to_numpy() == pytest.approx(1.0)
+    assert "intergroup_contact_summary" not in sheets  # it would repeat the table
+    assert "exclusive_spaces" in sheets and "exclusive_spaces_by_cut" in sheets
     assert conservation["emitted"] == pytest.approx(aggregation.ledger.emitted)
     assert "audit_fragmentation" in sheets and "audit_cross_mode_sets" in sheets
 
 
 def test_a_disabled_metric_has_no_column_and_no_sheet(tmp_path) -> None:
     state, settings, graph = _transit_state_and_settings()
-    metrics = settings.metrics.model_copy(update={"disabled": ["diversity", "exposure"]})
+    metrics = settings.metrics.model_copy(
+        update={"disabled": ["volume_weighted_social_diversity", "group_centred_exposure"]}
+    )
     settings = settings.model_copy(update={"metrics": metrics})
     routing = _transit_routing(graph, settings)
     aggregation = aggregate(state, _transit_population(), routing, settings)
     outputs = write(state, routing, aggregation, settings, tmp_path)
 
     segments = _read_segments(outputs)
-    assert "diversity_race" not in segments.columns
-    assert "experienced_segregation_race" in segments.columns
-    assert "diversity" not in outputs.sheets and "exposure" not in outputs.sheets
+    assert "volume_weighted_social_diversity_race" not in segments.columns
+    assert "mobility_segregation_race" in segments.columns
+    assert "volume_weighted_social_diversity" not in outputs.sheets and "group_centred_exposure" not in outputs.sheets
     meta = pd.read_excel(outputs.workbook_path, sheet_name="metadata", keep_default_na=False)
     stamped = dict(zip(meta["key"], meta["value"], strict=True))
-    assert stamped["metrics_disabled"] == '["diversity", "exposure"]'
+    assert stamped["metrics_disabled"] == '["volume_weighted_social_diversity", "group_centred_exposure"]'
 
 
 # --------------------------------------------------------------------------- #
@@ -199,12 +216,12 @@ def test_a_segment_a_metric_omits_is_nan_not_zero() -> None:
                 "v": 2,
                 "key": 0,
                 "attribute": "race",
-                "diversity": 0.5,
+                "volume_weighted_social_diversity": 0.5,
             }
         ]
     )
-    wide, _ = segment_table(edge, {"diversity": metric})
-    by_edge = wide.set_index(["u", "v"])["diversity_race"]
+    wide, _ = segment_table(edge, {"volume_weighted_social_diversity": metric})
+    by_edge = wide.set_index(["u", "v"])["volume_weighted_social_diversity_race"]
     assert by_edge[(1, 2)] == 0.5
     assert pd.isna(by_edge[(2, 3)])
 

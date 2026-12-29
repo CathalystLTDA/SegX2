@@ -61,7 +61,7 @@ it is stamped into the outputs.
 | file | contents |
 | --- | --- |
 | `segments.gpkg` | one line layer per track type with every travel mode pooled (`all_street`, `all_rail_line`), plus one per mode in `metrics.separate_modes` (`walk_street`, …). Per segment: people per class, `n_paths`, and every per-segment metric. Two extra tables: `segx_metadata` (provenance) and `segx_columns` (what each column means) |
-| `metrics.xlsx` | network-wide indicator of each metric; per-group tables (exposure, fragmentation); OD destination spread; audits (mass conservation, reachability, where the modes meet, fragmentation coverage) |
+| `metrics.xlsx` | network-wide indicator of each metric; per-group tables (exposure, contact matrix, fragmentation); OD destination spread; audits (mass conservation, reachability, where the modes meet, fragmentation coverage) |
 | `od_spread_*.csv` | destinations per origin per class, when the OD file carries per-class columns |
 
 Both files carry the run's **provenance**: OSM snapshot date, transit source
@@ -77,12 +77,14 @@ Each metric is a plugin (`segx/metrics/`). Any of them can be switched off with
 
 | metric | grain | what it measures |
 | --- | --- | --- |
-| `diversity` | segment | Shannon diversity `Pₜ·H` (Netto 2018, fig. 5) |
-| `experienced_segregation` | segment | `1 − H/log₂ n`: social homogeneity of the street |
-| `intergroup_contact` | segment | probability that two people on the segment belong to different groups |
-| `dominant_trajectories` | segment | dominant group, and by how much it dominates |
-| `segregated_trajectories` | segment | location quotient; segments exclusive to one group |
-| `exposure` | group | diversity each group meets along its trajectories; other travel modes count at `metrics.cross_mode.factor` (default 1) |
+| `social_diversity` | segment | Shannon entropy `H`: how mixed the street is |
+| `volume_weighted_social_diversity` | segment | `Pₜ·H` (Netto 2018, fig. 5): mixed and busy |
+| `mobility_segregation` | segment | `1 − H/log₂ n`: social homogeneity of the street |
+| `predominant_group` | segment | the group with the strongest presence |
+| `predominance_intensity` | segment × group | how far each group is above or below its share of the city's trips |
+| `exclusive_spaces` | segment × group | streets where the other groups are 90 % below their share of the city |
+| `intergroup_contact` | group × group | average share of each group on the streets another one uses |
+| `group_centred_exposure` | group | diversity each group meets along its trajectories; other travel modes count at `metrics.cross_mode.factor` (default 1) |
 | `path_fragmentation` | group | fractal dimension of trajectories (box counting), plus detour and length |
 
 Formulas and a hand-checked example: [`reports/metric-formulas.md`](reports/metric-formulas.md).

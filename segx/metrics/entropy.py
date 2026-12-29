@@ -2,7 +2,7 @@
 
 The core function :func:`shannon_entropy` is the engine's first real piece of
 math and is unit-tested against hand-computed values on the synthetic city
-(:mod:`segx.validation.synthetic_city`). The :class:`ShannonEntropyMetric`
+(:mod:`segx.validation.synthetic_city`). The :class:`VolumeWeightedDiversityMetric`
 wrapper applies the diversity measure to the aggregated per-edge table (P4).
 
 **Two diversity measures live here — they differ, and the choice is the
@@ -16,9 +16,8 @@ contract's, not ours:**
   Algebraically ``D = Pₜ · H`` — i.e. entropy *weighted by the segment's agent
   volume* ``Pₜ``. Busy, mixed streets score highest.
 
-``ShannonEntropyMetric`` uses :func:`segment_diversity` (the paper's formula); the
-normalized ``H`` is the alternative. Swapping the measure is a one-line change
-here — nothing in aggregation or routing depends on which is used.
+Each is a metric of its own: ``social_diversity`` publishes ``H`` and
+``volume_weighted_social_diversity`` publishes ``D``.
 
 Convention (both measures): an edge with **zero** demographic mass under a
 partition has *undefined* diversity → ``NaN`` (never ``0.0``). ``0.0`` is
@@ -39,10 +38,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from segx.config import Settings
 
 __all__ = [
-    "ExperiencedSegregationMetric",
-    "IntergroupContactMetric",
-    "ShannonEntropyMetric",
-    "gini_simpson",
+    "MobilitySegregationMetric",
+    "SocialDiversityMetric",
+    "VolumeWeightedDiversityMetric",
     "normalized_entropy",
     "segment_diversity",
     "shannon_entropy",
@@ -110,31 +108,8 @@ def segment_diversity(counts: Iterable[float], base: float = 2.0) -> float:
     return 0.0 if d < 0.0 else d
 
 
-def gini_simpson(counts: Iterable[float]) -> float:
-    """Gini–Simpson index ``1 − Σ pᵢ²`` of a discrete distribution.
-
-    The **probability that two individuals drawn at random from the segment
-    belong to different classes** — the "probability of intergroup contact".
-    ``counts`` are non-negative masses per class (need not
-    sum to 1). Returns ``nan`` if the total mass is zero (undefined), ``0.0`` if
-    all mass is in one class (contact with a different group is impossible).
-    Distinct from :func:`shannon_entropy`: entropy measures *diversity*, this
-    measures *contact likelihood*.
-    """
-    counts = [float(c) for c in counts]
-    if any(c < 0 for c in counts):
-        raise ValueError("counts must be non-negative")
-    total = math.fsum(counts)
-    if total <= 0.0:
-        return math.nan
-    sum_sq = math.fsum((c / total) ** 2 for c in counts)
-    g = 1.0 - sum_sq
-    # clamp tiny negative dust from floating-point
-    return 0.0 if g < 0.0 else g
-
-
 @register_metric
-class ShannonEntropyMetric(Metric):
+class VolumeWeightedDiversityMetric(Metric):
     """Per-segment social diversity across each demographic attribute, on the
     aggregated per-edge table. Uses :func:`segment_diversity` (Netto 2018 fig. 5,
     the paper's formula). P4.
@@ -143,10 +118,10 @@ class ShannonEntropyMetric(Metric):
     :meth:`segx.aggregation.edge_accumulator.EdgeAccumulator.to_frame` — one row
     per ``(mode, category, binding, u, v, key, attribute, class)`` with a
     ``mass`` column. Returns one row per ``(mode, category, binding, u, v, key,
-    attribute)`` with a ``diversity`` value (``NaN`` where mass is absent).
+    attribute)`` (``NaN`` where mass is absent).
     """
 
-    name = "diversity"
+    name = "volume_weighted_social_diversity"
     description = (
         "Social diversity of each street segment, weighted by how many people pass it — the "
         "formula of Netto et al. (2018). A busy avenue carrying every class scores far above a "
@@ -189,8 +164,26 @@ def _per_segment(edge_table, fn, value_name: str):
 
 
 @register_metric
-class ExperiencedSegregationMetric(Metric):
-    """Experienced segregation ``1 − h`` per segment — the social *homogeneity*
+class SocialDiversityMetric(Metric):
+    """Per-segment Shannon entropy ``H`` in bits: the mix, whatever the volume.
+
+    ``NaN`` where the segment carries no mass; ``0.0`` where all mass is one class.
+    """
+
+    name = "social_diversity"
+    description = (
+        "How mixed the people on each segment are, whatever their number: 0 = a single class, log₂ n = "
+        "every class equally present. Network value: mean over segments."
+    )
+    formula = "H(s) = −Σᵢ pᵢ · log₂ pᵢ   (Shannon entropy, bits)\npᵢ = Pᵢ / Pₜ · n = number of classes"
+
+    def compute(self, edge_table, settings: Settings):  # noqa: ARG002
+        return _per_segment(edge_table, shannon_entropy, self.name)
+
+
+@register_metric
+class MobilitySegregationMetric(Metric):
+    """Mobility segregation ``1 − h`` per segment — the social *homogeneity*
     along trajectories, where ``h`` is the normalized Shannon entropy (Pielou
     evenness ∈ [0, 1]). Overall indicator = mean over segments.
 
@@ -198,13 +191,13 @@ class ExperiencedSegregationMetric(Metric):
     perfectly mixed segment (``h = 1``), ``1.0`` a fully homogeneous one.
     """
 
-    name = "experienced_segregation"
+    name = "mobility_segregation"
     description = (
         "How socially homogeneous each segment is along the trajectories: 0 = every class equally "
         "present, 1 = a single class. Network value: mean over segments."
     )
     formula = (
-        "S(s) = 1 − h(s)\n"
+        "MS(s) = 1 − h(s)\n"
         "h(s) = H(s) / log₂ n   (normalized entropy, 0–1)\n"
         "n = number of possible classes of the attribute"
     )
@@ -215,23 +208,3 @@ class ExperiencedSegregationMetric(Metric):
             return math.nan if math.isnan(h) else 1.0 - h
 
         return _per_segment(edge_table, _seg, self.name)
-
-
-@register_metric
-class IntergroupContactMetric(Metric):
-    """Probability of intergroup contact ``1 − Σ pᵢ²`` (Gini–Simpson) per segment —
-    the chance two people on the segment belong to different groups. Overall
-    indicator = mean over segments.
-
-    ``NaN`` where the segment carries no mass; ``0.0`` where all mass is one class.
-    """
-
-    name = "intergroup_contact"
-    description = (
-        "Probability that two people drawn at random from a segment belong to different classes "
-        "(Gini–Simpson). 0 = contact between classes is impossible."
-    )
-    formula = "C(s) = 1 − Σᵢ pᵢ²\npᵢ = Pᵢ / Pₜ"
-
-    def compute(self, edge_table, settings: Settings):  # noqa: ARG002
-        return _per_segment(edge_table, gini_simpson, self.name)

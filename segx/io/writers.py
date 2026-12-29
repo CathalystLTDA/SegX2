@@ -21,7 +21,7 @@ is). The provenance is also written as each layer's GDAL metadata, which is what
 QGIS shows under *Layer Properties → Metadata*.
 
 **``metrics.xlsx``**: the network-wide summary of every enabled metric, the
-per-group tables (``exposure``, ``path_fragmentation``, …), the P7.5 ``od_spread``
+per-group tables (``group_centred_exposure``, ``path_fragmentation``, …), the P7.5 ``od_spread``
 summaries, and the audits — conservation ledger, reachability and snapping, the
 cross-mode join (with the per-mode-set breakdown),
 fragmentation coverage, and what the writer itself could not place. The
@@ -74,6 +74,9 @@ METADATA_TABLE = "segx_metadata"
 COLUMNS_TABLE = "segx_columns"
 OD_SPREAD_BY_ORIGIN_CSV = "od_spread_by_origin.csv"
 OD_SPREAD_OVERLAP_BY_ORIGIN_CSV = "od_spread_overlap_by_origin.csv"
+
+#: Changes when a metric keeps its name but not its formula (reports/metric-formulas.md).
+METRIC_FORMULAS_VERSION = "2026-12"
 
 #: Excel's hard limit on a sheet name.
 _SHEET_NAME_MAX = 31
@@ -195,16 +198,23 @@ def build_provenance(
         "network_extent": stats.get("network_extent"),
         # Which rows are every mode together and which are one mode alone.
         "mode_pool": stats.get("mode_pool"),
-        # The factor acts on `exposure` alone; saying so keeps a 0.8 from being
+        # The factor acts on `group_centred_exposure` alone; saying so keeps a 0.8 from being
         # read into the maps, which count every mode at 1.
         "cross_mode_weights": {
-            "applies_to": ["exposure"],
+            "applies_to": ["group_centred_exposure"],
             "factor": settings.metrics.cross_mode.factor,
             "overrides": dict(settings.metrics.cross_mode.overrides),
             "per_street_metrics_weight": 1.0,
         }
-        if "exposure" in stats.get("metrics_enabled", [])
+        if "group_centred_exposure" in stats.get("metrics_enabled", [])
         else None,
+        # `intergroup_contact` kept its name under another formula, so two files can
+        # only be told apart by this stamp (absent before 2026-12-28).
+        "metric_formulas": {
+            "version": METRIC_FORMULAS_VERSION,
+            "city_reference": "share of the trips",
+            "exclusive_spaces_min_intensity": settings.metrics.exclusive_spaces.min_intensity,
+        },
         # Pooled and per-purpose runs differ in every number but look alike.
         "od_purposes": stats.get("od_purposes"),
         "od_scope": stats.get("od_scope"),
@@ -251,26 +261,26 @@ def _is_segment_frame(frame: pd.DataFrame) -> bool:
 
 
 def _metric_value_columns(frame: pd.DataFrame) -> list[str]:
-    return [c for c in frame.columns if c not in SEGMENT_KEYS and c != "attribute"]
+    return [c for c in frame.columns if c not in (*SEGMENT_KEYS, *PASSTHROUGH_COLUMNS, "attribute", "class")]
 
 
-def _metric_column_name(metric: str, value_col: str, attribute: str) -> str:
-    """``diversity_income``; ``dominant_trajectories_dominance_income``.
+def _metric_column_name(metric: str, value_col: str, attribute: str, label: str | None = None) -> str:
+    """``social_diversity_income``; ``exclusive_spaces_ex_income_low`` with a value per class.
 
     The metric prefix is dropped only when the value column *is* the metric's
-    name. Prefixing everything else keeps two metrics' ``dominant_class`` apart
-    (``dominant_trajectories`` takes the class with the most mass,
-    ``segregated_trajectories`` the one with the highest location quotient).
+    name. Prefixing everything else keeps two metrics' columns apart.
     """
     base = value_col if value_col == metric else f"{metric}_{value_col}"
-    return f"{base}_{_slug(attribute)}"
+    name = f"{base}_{_slug(attribute)}"
+    return name if label is None else f"{name}_{_slug(label)}"
 
 
 def segment_table(edge_table: pd.DataFrame, metrics: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The wide per-segment frame (no geometry yet) and its column dictionary.
 
     One row per :data:`SEGMENT_KEYS`. Mass is pivoted on ``(attribute, class)``;
-    each per-segment metric is pivoted on ``attribute``. Merges are left joins on
+    each per-segment metric is pivoted on ``attribute``, and on ``class`` too when
+    it has a value per class. Merges are left joins on
     the edge table, so a segment a metric reports as ``NaN`` stays ``NaN`` and a
     segment a metric omitted is ``NaN`` too — never ``0`` (invariant #2).
     """
@@ -305,8 +315,15 @@ def segment_table(edge_table: pd.DataFrame, metrics: dict[str, pd.DataFrame]) ->
         if not _is_segment_frame(frame) or frame.empty:
             continue
         value_cols = _metric_value_columns(frame)
-        for attribute, sub in frame.groupby("attribute", sort=False):
-            renamed = {c: _metric_column_name(metric, c, str(attribute)) for c in value_cols}
+        # A frame with a row per class would repeat the street once for each: one
+        # block of columns per class instead.
+        per_class = "class" in frame.columns
+        for group, sub in frame.groupby(["attribute", "class"] if per_class else ["attribute"], sort=False):
+            attribute, label = group if per_class else (*group, None)
+            renamed = {
+                c: _metric_column_name(metric, c, str(attribute), None if label is None else str(label))
+                for c in value_cols
+            }
             part = sub[[*keys, *value_cols]].rename(columns=renamed)
             wide = wide.merge(part, on=keys, how="left")
             doc.extend(
@@ -316,7 +333,7 @@ def segment_table(edge_table: pd.DataFrame, metrics: dict[str, pd.DataFrame]) ->
                     "metric": metric,
                     "source": c,
                     "attribute": attribute,
-                    "class": None,
+                    "class": label,
                 }
                 for c in value_cols
             )
@@ -487,6 +504,8 @@ def workbook_sheets(
         sheets.append((metric, frame))
         if summary is not None and not summary.equals(frame):
             sheets.append((f"{metric}_summary", summary))
+
+    sheets.extend(getattr(aggregation, "tables", {}).items())
 
     if od_spread is not None:
         sheets.append(("od_spread_summary", od_spread.summary))

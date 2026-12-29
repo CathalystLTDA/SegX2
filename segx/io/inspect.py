@@ -331,9 +331,7 @@ def layer_preview(
     return result
 
 
-def _endpoint_points(
-    df: Any, spec: dict[str, Any], side: str, ref: dict[str, Any] | None
-) -> Any:
+def _endpoint_points(df: Any, spec: dict[str, Any], side: str, ref: dict[str, Any] | None) -> Any:
     """WGS84 points of one OD endpoint, built the way the OD loader builds them.
 
     ``spec`` is ``{"method": "lonlat", "lon", "lat"}``, ``{"method": "wkt",
@@ -367,6 +365,7 @@ def _endpoint_points(
         lat = pd.to_numeric(df[need(spec.get("lat"))], errors="coerce")
         return gpd.GeoSeries(gpd.points_from_xy(lon, lat), index=df.index, crs=_DISPLAY_CRS)
     if method == "wkt":
+
         def parse(v: Any) -> Any:
             try:
                 return shp_wkt.loads(v) if isinstance(v, str) else None

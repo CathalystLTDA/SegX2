@@ -7,6 +7,9 @@ takes the cache-hit path instead of calling Overpass.
 
 from __future__ import annotations
 
+import math
+from types import SimpleNamespace
+
 import geopandas as gpd
 import networkx as nx
 import pandas as pd
@@ -376,13 +379,35 @@ def test_a_disabled_metric_is_not_computed_and_its_supporting_work_is_skipped() 
     state, settings, graph = _transit_state_and_settings()
     on = aggregate(state, _transit_population(), _transit_routing(graph, settings), settings)
 
-    off_settings = settings._with_overrides({"metrics.disabled": ["path_fragmentation", "diversity"]})
+    off_settings = settings._with_overrides(
+        {"metrics.disabled": ["path_fragmentation", "volume_weighted_social_diversity"]}
+    )
     off = aggregate(state, _transit_population(), _transit_routing(graph, off_settings), off_settings)
 
     assert "path_fragmentation" in on.metrics and on.path_table is not None
-    assert set(on.metrics) - set(off.metrics) == {"path_fragmentation", "diversity"}
+    assert set(on.metrics) - set(off.metrics) == {"path_fragmentation", "volume_weighted_social_diversity"}
     assert off.path_table is None
     assert off.stats["fragmentation"] is None
     assert off.stats["metrics_enabled"] == sorted(off.metrics)
-    pd.testing.assert_frame_equal(off.metrics["exposure"], on.metrics["exposure"])
+    pd.testing.assert_frame_equal(off.metrics["group_centred_exposure"], on.metrics["group_centred_exposure"])
     pd.testing.assert_frame_equal(off.edge_table, on.edge_table)
+
+
+def test_a_single_network_run_measures_its_segments():
+    """No street space is resolved with one network; the km must not come out 0."""
+    from segx.orchestrator import _with_lengths
+
+    graph = nx.MultiDiGraph()
+    graph.add_node(1, x=0.0, y=0.0)
+    graph.add_node(2, x=30.0, y=40.0)
+    graph.add_node(3, x=30.0, y=50.0)
+    graph.add_edge(2, 1, 0)  # stored the other way round from the segment key
+    graph.add_edge(2, 3, 0, geometry=LineString([(30, 40), (35, 45), (30, 50)]))
+    graphs = GraphRegistry()
+    graphs.register("drive", graph)
+    state = SimpleNamespace(graphs=graphs, anchor_graphs=None)
+    table = pd.DataFrame({"u": [1, 2, 8, 1], "v": [2, 3, 9, 3], "key": 0, "length_m": [0.0, 0.0, 0.0, 7.0]})
+    got = _with_lengths(table, state)["length_m"].tolist()
+    assert got[:2] == pytest.approx([50.0, 2 * 50**0.5])
+    assert math.isnan(got[2])  # in no graph: unknown, not 0
+    assert got[3] == 7.0  # a street space's own length stays

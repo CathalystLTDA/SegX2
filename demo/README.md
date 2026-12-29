@@ -111,7 +111,7 @@ uv run python demo/run_demo.py \
 > (`-75.165,39.945,-75.150,39.957`, ~1.3 km across) is too short for public
 > transport to compete with walking: of the 434 `transit` trips, 385 walked the
 > whole way and only 7 took a bus — each one alone on its street, hence zero
-> entropy. `exposure` for the `transit` mode came out 0.17 / 0.45 for mid / high
+> entropy. The exposure for the `transit` mode came out 0.17 / 0.45 for mid / high
 > income and described seven passengers, not the network. The clip above
 > (~5.1 × 4.4 km, from University City to the Delaware; 2,556 blocks, 31,614
 > flows) gives the mode enough mass to be read.
@@ -133,7 +133,7 @@ uv run python demo/run_demo.py \
   windows and compare, never read one average on its own. `end <= start` crosses
   midnight (`"22:00-02:00"`).
 - **`--cross-mode-factor 0.5`** is the weight of *another* mode's mass in a mode's
-  exposure. `0` reproduces `exposure` bit for bit; `1` pools every mode into a
+  exposure. `0` keeps the modes apart; `1` pools every mode into a
   single crowd.
 
 - **`--disable-metric NAME`** (repeatable) turns a metric off, e.g.
@@ -187,24 +187,18 @@ Maps (PNG):
   on the merged one — the bus rider's walking legs, the bus stretch *map-matched*
   onto the avenue, and the metro on its own `rail_line` layer.
 
-P5 metrics — the five segregation measures, one output each (in `out/segments/`,
-`out/charts/` and `out/tables/`; OD binding):
+Segregation metrics (in `out/segments/`, `out/charts/` and `out/tables/`; OD binding):
 
-- `segments/experienced_segregation.png` — **experienced segregation** `1 − h`
+- `segments/mobility_segregation.png` — **mobility segregation** `1 − h`
   per segment (heat map; light = mixed, hot = homogeneous).
-- `segments/intergroup_contact.png` — **intergroup contact probability**
-  `1 − Σ pᵢ²` (Gini–Simpson) per segment.
-- `segments/dominant_trajectories.png` — **dynamic segregation**: the dominant
-  group colours the segment, **opacity = dominance** `1 − norm. entropy` (a
-  near-tied segment fades out; a homogeneous one is solid). Distinct from P4's
-  `dominant_income.png`, which only paints the winner without the weight.
-- `segments/segregated_segments.png` — **most exclusive segments**: only those with
-  `LQ ≥ metrics.exclusive_lq_threshold` (default `2`), coloured by group.
-- `charts/exposure_by_group.png` — **social exposure**: one value per group (not a
+- `segments/exclusive_spaces.png` — **exclusive spaces**: the segments where the
+  other groups are at least `metrics.exclusive_spaces.min_intensity` (default
+  `0.9`) below their share of the city, coloured by group.
+- `charts/exposure_by_group.png` — **group-centred exposure**: one value per group (not a
   map) — the mean diversity each group meets along its trajectories, with every
   travel mode pooled, plus **one panel per mode** in `metrics.separate_modes`.
 - `tables/<metric>_by_segment.csv` + `tables/<metric>_summary.csv` — each measure
-  per segment and the matching network indicator.
+  and the matching network indicator.
 
 P7.1 — **where the travel modes meet** (`out/tables/`):
 
@@ -239,7 +233,7 @@ P7.3 metric — **path fragmentation** (`out/charts/` and `out/tables/`):
 Console summary: number of origins/POIs/trajectories and **reachability per
 binding** (unreachable is always counted, never turned into zero — invariant #2),
 the **P4** block (aggregation + diversity + conservation), the **P5** block (the
-five network indicators + exposure per group + exclusive segments, **broken down
+network indicators + exposure and contact per group + exclusive segments, **broken down
 by mode**), the **P7.3** block (fragmentation: method, coverage and the per-group
 table) and, with `--transit`, two more blocks:
 
@@ -253,8 +247,8 @@ table) and, with `--transit`, two more blocks:
   explicit warning if several modes are present but no segment is shared.
 
 What to expect from `--cross-mode-factor` and **not** mistake for a bug: a higher
-factor can **lower** `exposure` (if the incoming mode is more concentrated), and the
-factor changes `exposure` only, never the maps.
+factor can **lower** `group_centred_exposure` (if the incoming mode is more concentrated), and the
+factor changes that metric only, never the maps.
 
 ## Quick tweaks (`--set`, same as the CLI)
 

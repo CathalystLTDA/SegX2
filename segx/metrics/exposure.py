@@ -1,4 +1,4 @@
-"""Exposure — the potential group diversity each social group experiences across
+"""Group-centred exposure — the potential group diversity each social group experiences across
 the street network ("Social exposure"). P5, with the travel modes since P7.1.
 
 For each segment the composition entropy ``H`` (Shannon, proportions/bits — how
@@ -51,17 +51,17 @@ from segx.metrics.registry import register_metric
 if TYPE_CHECKING:  # pragma: no cover
     from segx.config import CrossModeConfig, Settings
 
-__all__ = ["ExposureMetric", "exposure_across_modes"]
+__all__ = ["GroupCentredExposureMetric", "exposure_across_modes"]
 
 _PARTITION_KEYS: tuple[str, ...] = ("mode", "category", "binding", "attribute")
 _SEGMENT_KEYS: tuple[str, ...] = (*_PARTITION_KEYS, "u", "v", "key")
 
 
 @register_metric
-class ExposureMetric(Metric):
+class GroupCentredExposureMetric(Metric):
     """Per-group mean segment diversity over the segments the group traverses. P5."""
 
-    name = "exposure"
+    name = "group_centred_exposure"
     description = (
         "One value per social class: how much diversity that class meets along its daily "
         "trajectories, weighting each segment by how present the class is on it. People travelling "
@@ -70,9 +70,9 @@ class ExposureMetric(Metric):
         "the per-street metrics always count every mode the same."
     )
     formula = (
-        "E_g = Σₛ Σₘ P_g(s, m) · H(Pᵉᶠᶠ(s, m)) / Σₛ Σₘ P_g(s, m)\n"
+        "GE(g) = Σₛ Σₘ P_g(s, m) · H(Pᵉᶠᶠ(s, m)) / Σₛ Σₘ P_g(s, m)\n"
         "Pᵢᵉᶠᶠ(s, m) = Σₘ′ f(m, m′) · Pᵢ(s, m′)   with f(m, m) = 1\n"
-        "with f = 1:  E_g = Σₛ P_g(s) · H(s) / Σₛ P_g(s)   H(s) = Shannon entropy of segment s"
+        "with f = 1:  GE(g) = Σₛ P_g(s) · H(s) / Σₛ P_g(s)   H(s) = Shannon entropy of segment s"
     )
     #: The factor needs the modes apart; the edge table has them pooled.
     requires = ("mode_table",)
@@ -125,7 +125,7 @@ def _plain_exposure(edge_table, name: str):
     return pd.DataFrame.from_records(records, columns=columns)
 
 
-def exposure_across_modes(mode_table, weights: CrossModeConfig, name: str = "exposure"):
+def exposure_across_modes(mode_table, weights: CrossModeConfig, name: str = "group_centred_exposure"):
     """``E_g`` with other modes counted at *weights*: one ``mode = "all"`` row per class.
 
     *mode_table* has the modes apart on the segments they share. A rail segment holds

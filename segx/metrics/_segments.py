@@ -24,7 +24,7 @@ import numpy as np
 if TYPE_CHECKING:  # pragma: no cover
     import pandas as pd
 
-__all__ = ["SegmentGroups", "per_segment_values", "segment_groups"]
+__all__ = ["SegmentGroups", "per_segment_values", "segment_extent", "segment_groups", "with_extent"]
 
 
 class SegmentGroups:
@@ -87,4 +87,33 @@ def per_segment_values(
     groups = segment_groups(frame, keys)
     out = groups.keys
     out[value_name] = np.array([fn(values) for (values,) in groups.arrays(column)], dtype=float)
+    return out
+
+
+def with_extent(frame: pd.DataFrame, edge_table: pd.DataFrame) -> pd.DataFrame:
+    """*frame* plus each segment's ``layer`` and ``length_m``, for summaries in km.
+
+    A table without those columns (hand-made ones) counts as streets of unknown
+    length: the km come out ``NaN``, never ``0``.
+    """
+    keys = ["mode", "category", "binding", "u", "v", "key"]
+    known = [c for c in ("layer", "length_m") if c in edge_table.columns]
+    out = frame.merge(edge_table[[*keys, *known]].drop_duplicates(keys), on=keys, how="left") if known else frame
+    if "layer" not in known:
+        out = out.assign(layer="street")
+    if "length_m" not in known:
+        out = out.assign(length_m=float("nan"))
+    return out
+
+
+def segment_extent(frame: pd.DataFrame, keys: Sequence[str], group: str) -> pd.DataFrame:
+    """Segments and km of *frame* per *keys* + *group*, and the share of the km under *keys*."""
+    keys = list(keys)
+    out = (
+        frame.assign(km=frame["length_m"].astype(float) / 1000.0)
+        .groupby([*keys, group], sort=False)
+        .agg(n_segments=("km", "size"), km=("km", lambda s: s.sum(min_count=1)))
+        .reset_index()
+    )
+    out["share_km"] = out["km"] / out.groupby(keys, sort=False)["km"].transform("sum")
     return out

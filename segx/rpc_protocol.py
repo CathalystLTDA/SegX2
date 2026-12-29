@@ -164,6 +164,12 @@ class TravelModesInfo(TypedDict):
     factor_metrics: list[str]
 
 
+class ExclusiveSpacesInfo(TypedDict):
+    """The cut of ``exclusive_spaces`` (``metrics.exclusive_spaces.min_intensity``): above 0.5, up to 1."""
+
+    default_min_intensity: float
+
+
 class PoiPreset(TypedDict):
     """One POI category: an OSMnx/QuackOSM-style tag filter."""
 
@@ -296,6 +302,7 @@ class DescribeResult(TypedDict):
     pipeline_stages: list[str]
     metrics: list[MetricInfo]
     network: NetworkInfo
+    exclusive_spaces: ExclusiveSpacesInfo
     travel_modes: TravelModesInfo
     poi_presets: dict[str, PoiPreset]
     demographics_default: DemographicsDefault
@@ -443,6 +450,39 @@ class DiversityStat(TypedDict):
     max: float
 
 
+class ExclusiveSpacesRow(TypedDict):
+    """The network exclusive to one class, in one partition and layer."""
+
+    mode: str  # "all" or a separate mode
+    category: str
+    binding: str
+    attribute: str
+    layer: str  # "street" | "rail_line"
+    # `class` is a reserved word in Python; the label sits under `group`
+    group: str
+    n_exclusive: int
+    n_segments: int
+    km_exclusive: float | None  # None = no segment has a known length
+    km: float | None
+    share_km: float | None
+
+
+class ExclusiveSpacesSummary(TypedDict):
+    min_intensity: float
+    rows: list[ExclusiveSpacesRow]
+
+
+class ContactMatrix(TypedDict):
+    """``intergroup_contact`` of one partition: ``matrix[i][j]`` = how much ``groups[i]`` meets ``groups[j]``."""
+
+    mode: str
+    category: str
+    binding: str
+    attribute: str
+    groups: list[str]
+    matrix: list[list[float | None]]  # rows add up to 1; None = nobody of that group travels
+
+
 class Artifact(TypedDict):
     """One file the P8 writers produced, or one folder of figures."""
 
@@ -456,7 +496,7 @@ class Artifact(TypedDict):
 
 
 class FigureFailure(TypedDict):
-    file: str  # "segments/od-all/diversity_sex.png"
+    file: str  # "segments/od-all/social_diversity_sex.png"
     error: str
 
 
@@ -485,7 +525,9 @@ class RunResult(TypedDict):
     # one entry per binding, plus the "snapping" audit
     reachability: dict[str, BindingReachability | SnappingAudit]
     conservation: Conservation
-    diversity: dict[str, DiversityStat]
+    diversity: dict[str, DiversityStat]  # volume_weighted_social_diversity
+    exclusive_spaces: ExclusiveSpacesSummary | None  # None = metric switched off
+    intergroup_contact: list[ContactMatrix]  # [] = metric switched off
     od_spread: dict[str, Any] | None
     provenance: dict[str, Any]  # the stamp written into both files, minus the settings dump
     write_stats: WriteStats
@@ -626,6 +668,10 @@ EXPORTED_TYPES: tuple[type, ...] = (
     TransitInfo,
     NetworkExtentOptions,
     NetworkInfo,
+    ExclusiveSpacesInfo,
+    ExclusiveSpacesRow,
+    ExclusiveSpacesSummary,
+    ContactMatrix,
     PoiPreset,
     AttributeInfo,
     DemographicsDefault,

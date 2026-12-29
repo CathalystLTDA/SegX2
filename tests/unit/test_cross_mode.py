@@ -44,7 +44,7 @@ from segx.config import (
 )
 from segx.errors import ConfigValueError
 from segx.io.writers import build_provenance
-from segx.metrics.exposure import ExposureMetric, exposure_across_modes
+from segx.metrics.exposure import GroupCentredExposureMetric, exposure_across_modes
 from segx.metrics.registry import available_metrics
 
 H_3_5 = 0.954434002924965
@@ -95,9 +95,9 @@ def _one_segment() -> pd.DataFrame:
 
 def _exposure(table: pd.DataFrame, settings: Settings) -> dict[str, float]:
     """``class -> exposure`` of a mode table, as a run computes it (no separate modes)."""
-    out = ExposureMetric().compute(pool_modes(table), settings, mode_table=table)
+    out = GroupCentredExposureMetric().compute(pool_modes(table), settings, mode_table=table)
     assert set(out["mode"]) == {"all"}
-    return dict(zip(out["class"], out["exposure"].astype(float), strict=True))
+    return dict(zip(out["class"], out["group_centred_exposure"].astype(float), strict=True))
 
 
 # --------------------------------------------------------------------------- #
@@ -160,13 +160,15 @@ def test_factor_1_is_the_exposure_of_the_pooled_street() -> None:
     """Computed the long way round: `compute` itself takes the short cut at 1."""
     table = _two_streets()
     long_way = exposure_across_modes(table, CrossModeConfig(factor=1.0))
-    short_cut = ExposureMetric().compute(pool_modes(table), _settings(1.0), mode_table=table)
+    short_cut = GroupCentredExposureMetric().compute(pool_modes(table), _settings(1.0), mode_table=table)
     pd.testing.assert_frame_equal(long_way, short_cut)
 
 
 def test_factor_0_is_the_presence_weighted_mean_of_each_mode_alone() -> None:
     table = _two_streets()
-    alone = ExposureMetric().compute(table, _settings()).set_index(["mode", "class"])["exposure"]
+    alone = (
+        GroupCentredExposureMetric().compute(table, _settings()).set_index(["mode", "class"])["group_centred_exposure"]
+    )
     presence = table.groupby(["mode", "class"])["mass"].sum()
     expected = (alone * presence).groupby("class").sum() / presence.groupby("class").sum()
     assert _exposure(table, _settings(0.0)) == pytest.approx(expected.to_dict())
@@ -199,9 +201,9 @@ def test_separate_mode_rows_ignore_the_factor() -> None:
     walk = table[table["mode"] == "walk"]
     reported = pd.concat([pool_modes(table), walk], ignore_index=True)
     for factor in (0.0, 0.5, 1.0):
-        out = ExposureMetric().compute(reported, _settings(factor), mode_table=table)
+        out = GroupCentredExposureMetric().compute(reported, _settings(factor), mode_table=table)
         assert out["mode"].tolist() == ["all", "all", "walk", "walk"]
-        assert out.loc[out["mode"] == "walk", "exposure"].tolist() == pytest.approx([H_3_1, H_3_1])
+        assert out.loc[out["mode"] == "walk", "group_centred_exposure"].tolist() == pytest.approx([H_3_1, H_3_1])
 
 
 def test_a_group_that_never_travels_is_nan_at_any_factor() -> None:
@@ -213,9 +215,9 @@ def test_a_group_that_never_travels_is_nan_at_any_factor() -> None:
 
 def test_an_empty_table_is_an_empty_frame() -> None:
     empty = _one_segment().iloc[:0]
-    out = ExposureMetric().compute(empty, _settings(), mode_table=empty)
+    out = GroupCentredExposureMetric().compute(empty, _settings(), mode_table=empty)
     assert out.empty
-    assert list(out.columns) == ["mode", "category", "binding", "attribute", "class", "exposure"]
+    assert list(out.columns) == ["mode", "category", "binding", "attribute", "class", "group_centred_exposure"]
     assert cross_mode_stats(empty)["n_modes_present"] == 0
 
 
@@ -265,20 +267,27 @@ def test_a_negative_factor_is_rejected() -> None:
 
 def test_the_merged_metric_is_gone_and_the_error_says_where_it_went() -> None:
     assert "cross_mode_exposure" not in available_metrics()
-    with pytest.raises(ConfigValueError, match=r"merged into `exposure`"):
-        MetricsConfig(enabled=["exposure", "cross_mode_exposure"]).active(available_metrics())
+    with pytest.raises(ConfigValueError, match=r"merged into `group_centred_exposure`"):
+        MetricsConfig(enabled=["group_centred_exposure", "cross_mode_exposure"]).active(available_metrics())
 
 
 def test_the_provenance_says_what_the_factor_acts_on() -> None:
     settings = _settings(0.8, {"walk|transit": 0.3})
-    stamp = build_provenance(settings, crs=None, graphs=None, stats={"metrics_enabled": ["diversity", "exposure"]})
+    stamp = build_provenance(
+        settings,
+        crs=None,
+        graphs=None,
+        stats={"metrics_enabled": ["volume_weighted_social_diversity", "group_centred_exposure"]},
+    )
     assert stamp["cross_mode_weights"] == {
-        "applies_to": ["exposure"],
+        "applies_to": ["group_centred_exposure"],
         "factor": 0.8,
         "overrides": {"transit|walk": 0.3},
         "per_street_metrics_weight": 1.0,
     }
-    without = build_provenance(settings, crs=None, graphs=None, stats={"metrics_enabled": ["diversity"]})
+    without = build_provenance(
+        settings, crs=None, graphs=None, stats={"metrics_enabled": ["volume_weighted_social_diversity"]}
+    )
     assert without["cross_mode_weights"] is None
 
 

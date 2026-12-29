@@ -166,11 +166,16 @@ def test_metrics_can_be_switched_off_one_by_one():
     names = available_metrics()
     assert Settings().metrics.active(names) == names  # default: everything runs
 
-    off = Settings.load(overrides={"metrics.disabled": ["path_fragmentation", "exposure"]})
-    assert off.metrics.active(names) == [n for n in names if n not in {"path_fragmentation", "exposure"}]
+    off = Settings.load(overrides={"metrics.disabled": ["path_fragmentation", "group_centred_exposure"]})
+    assert off.metrics.active(names) == [n for n in names if n not in {"path_fragmentation", "group_centred_exposure"}]
 
-    both = Settings.load(overrides={"metrics.enabled": ["exposure", "diversity"], "metrics.disabled": ["diversity"]})
-    assert both.metrics.active(names) == ["exposure"]
+    both = Settings.load(
+        overrides={
+            "metrics.enabled": ["group_centred_exposure", "volume_weighted_social_diversity"],
+            "metrics.disabled": ["volume_weighted_social_diversity"],
+        }
+    )
+    assert both.metrics.active(names) == ["group_centred_exposure"]
 
     for key in ("metrics.disabled", "metrics.enabled"):
         with pytest.raises(ConfigValueError, match="no_such_metric"):

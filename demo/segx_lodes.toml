@@ -90,8 +90,9 @@ access_mode = "walk"             # nearest / catchment bindings are pedestrian a
 
 # --- Segregation metrics ------------------------------------------------------
 # Every registered metric runs unless switched off here, by registry name:
-# diversity, dominant_trajectories, experienced_segregation,
-# exposure, intergroup_contact, path_fragmentation, segregated_trajectories.
+# social_diversity, volume_weighted_social_diversity, mobility_segregation,
+# predominant_group, predominance_intensity, exclusive_spaces,
+# group_centred_exposure, intergroup_contact, path_fragmentation.
 # `disabled` is applied after `enabled` (None = all). Turning `path_fragmentation`
 # off also skips the per-path rasterisation, the costly part of aggregation.
 # Every metric pools the travel modes; `separate_modes` also reports the ones named.
@@ -99,7 +100,7 @@ access_mode = "walk"             # nearest / catchment bindings are pedestrian a
 # disabled = ["path_fragmentation"]
 # separate_modes = ["walk"]
 # `cross_mode.factor` is how much the people travelling by another mode count in
-# `exposure`, and only there: 1 (default) = the same as one's own mode, 0 = the
+# `group_centred_exposure`, and only there: 1 (default) = the same as one's own mode, 0 = the
 # modes never meet. The per-street metrics always count every mode the same.
 [metrics.cross_mode]
 factor = 1.0

@@ -827,7 +827,7 @@ class CrossModeConfig(BaseModel):
 
     A pedestrian and a bus passenger on the same street are co-present — less
     than two pedestrians are, if one wants to say so: ``factor`` is that discount.
-    It is a parameter of the ``exposure`` metric only: it changes no graph, no route
+    It is a parameter of the ``group_centred_exposure`` metric only: it changes no graph, no route
     and no cache key, and the per-street metrics always count every mode at 1 (a
     street has no observer to discount for). See :mod:`segx.metrics.exposure`.
 
@@ -853,7 +853,7 @@ class CrossModeConfig(BaseModel):
     factor: float = Field(
         default=1.0,
         description=(
-            "Weight of the people travelling by another mode on the same street, in `exposure` only. "
+            "Weight of the people travelling by another mode on the same street, in `group_centred_exposure` only. "
             "1 = every mode counts the same; 0 = the modes never meet."
         ),
     )
@@ -1039,9 +1039,29 @@ class FragmentationConfig(BaseModel):
 
 #: Metrics that no longer exist, and what replaced them — for the error message.
 _REMOVED_METRICS: dict[str, str] = {
-    "cross_mode_exposure": "merged into `exposure`, which now weighs the other travel modes by "
+    "diversity": "renamed to `volume_weighted_social_diversity`.",
+    "experienced_segregation": "renamed to `mobility_segregation`.",
+    "exposure": "renamed to `group_centred_exposure`.",
+    "dominant_trajectories": "now `predominant_group`; its `dominance` equalled `mobility_segregation`.",
+    "segregated_trajectories": "replaced by `exclusive_spaces`, which cuts at "
+    "metrics.exclusive_spaces.min_intensity instead of a location quotient.",
+    "cross_mode_exposure": "merged into `group_centred_exposure`, which now weighs the other travel modes by "
     "metrics.cross_mode.factor (1 by default; 0.5 was the old default).",
 }
+
+
+class ExclusiveSpacesConfig(BaseModel):
+    """When a street counts as exclusive to a class (:mod:`segx.metrics.exclusive_spaces`)."""
+
+    min_intensity: float = Field(
+        default=0.9,
+        gt=0.5,
+        le=1.0,
+        description=(
+            "τ: a street is exclusive to a class when the others are present at least this much less "
+            "than in the city (0.9 = 90 % less). Above 0.5, so no street is exclusive to two classes."
+        ),
+    )
 
 
 class MetricsConfig(BaseModel):
@@ -1057,13 +1077,11 @@ class MetricsConfig(BaseModel):
     touching this model. :meth:`active` is the one place the two are resolved.
     A disabled metric's supporting work is skipped too — with
     ``path_fragmentation`` off the per-path accumulator never runs.
-    ``exclusive_lq_threshold`` is the location-quotient at/above which a segment's
-    dominant group counts as *exclusive* in ``segregated_trajectories``
-    (``LQ = 2`` → the group is twice as concentrated on the segment as in the
-    partition overall).
+    ``exclusive_spaces`` holds the cut of the metric of that name.
     ``separate_modes`` adds a version per travel mode next to the pooled one
     (:mod:`segx.aggregation.mode_pool`).
-    ``cross_mode`` weighs the travel modes against each other in ``exposure``;
+    ``cross_mode`` weighs the travel modes against each other in
+    ``group_centred_exposure``;
     ``fragmentation`` the ``path_fragmentation`` metric (P7.3).
     """
 
@@ -1071,9 +1089,9 @@ class MetricsConfig(BaseModel):
     disabled: list[str] = Field(
         default_factory=list,
         description="Metrics to switch off, by registry name. Applied after `enabled`.",
-        examples=[["path_fragmentation"], ["path_fragmentation", "diversity"]],
+        examples=[["path_fragmentation"], ["path_fragmentation", "social_diversity"]],
     )
-    exclusive_lq_threshold: float = 2.0
+    exclusive_spaces: ExclusiveSpacesConfig = Field(default_factory=ExclusiveSpacesConfig)
     separate_modes: list[Literal["walk", "drive", "transit"]] = Field(
         default_factory=list,
         description="Travel modes to report on their own as well. Every metric is computed with all modes "
@@ -1083,6 +1101,17 @@ class MetricsConfig(BaseModel):
     )
     cross_mode: CrossModeConfig = Field(default_factory=CrossModeConfig)
     fragmentation: FragmentationConfig = Field(default_factory=FragmentationConfig)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _removed_keys(cls, data: Any) -> Any:
+        """An unknown key is ignored by default; a cut someone set must not vanish silently."""
+        if isinstance(data, dict) and "exclusive_lq_threshold" in data:
+            raise ValueError(
+                "metrics.exclusive_lq_threshold is gone: `exclusive_spaces` cuts at "
+                "metrics.exclusive_spaces.min_intensity (0.9 by default), not at a location quotient"
+            )
+        return data
 
     @field_validator("separate_modes")
     @classmethod
@@ -1252,6 +1281,7 @@ __all__ = [
     "CRSConfig",
     "CatchmentBindingConfig",
     "CrossModeConfig",
+    "ExclusiveSpacesConfig",
     "DEFAULT_POI_PRESETS",
     "DemographicAttribute",
     "DemographicSchema",
